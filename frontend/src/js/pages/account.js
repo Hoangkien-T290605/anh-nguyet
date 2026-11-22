@@ -115,7 +115,7 @@ async function accountRequest(path, auth, options = {}) {
   } catch (cause) {
     const error = new Error(
       cause?.name === "TimeoutError" || cause?.name === "AbortError"
-        ? "Máy chủ không phản hồi trong thời gian chờ. Vui lòng thử lại."
+        ? "Kết nối chậm hơn dự kiến. Vui lòng thử lại."
         : "Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối và thử lại.",
     );
     error.name = cause?.name || "NetworkError";
@@ -125,7 +125,7 @@ async function accountRequest(path, auth, options = {}) {
   try {
     result = await response.json();
   } catch {
-    throw new Error("Máy chủ trả về dữ liệu không hợp lệ.");
+    throw new Error("Dữ liệu trả về không hợp lệ.");
   }
   if (response.status === 401) {
     const error = new Error(
@@ -290,7 +290,7 @@ export async function mountAccount() {
         const result = await guiYeuCauTaiKhoanNoiBo(
           `/products/${encodeURIComponent(productId)}/reviews/eligibility`,
         );
-        if (!result.data) throw new Error("Máy chủ không trả điều kiện đánh giá.");
+        if (!result.data) throw new Error("Không thể xác nhận điều kiện đánh giá.");
         const state = result.data.has_reviewed
           ? "reviewed"
           : result.data.can_review
@@ -562,11 +562,18 @@ export async function mountAccount() {
           .map((item) => {
             const image = getProductImageUrl(item.product_image);
             const productId = item.product_id == null ? "" : String(item.product_id);
+            const productName = item.combo_name || item.product_name || "Sản phẩm";
+            const variantDescription = [
+              item.variant_sku ? `SKU: ${item.variant_sku}` : "",
+              Array.isArray(item.variant_options)
+                ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
+                : "",
+            ].filter(Boolean).join(" · ");
             return `<div class="account-order-product">
-            <div class="account-order-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${escapeHTML(item.product_name || "Sản phẩm")}" data-order-image />` : "<span>❋</span>"}</div>
-            <div class="account-order-product-content"><strong>${escapeHTML(item.product_name || "Sản phẩm")}</strong><span>${Number(item.quantity) || 0} × ${escapeHTML(formatCurrency(item.unit_price))}</span>${hienThiTrangThaiDanhGia(productId, orderCompleted)}</div>
+            <div class="account-order-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${escapeHTML(productName)}" data-order-image />` : "<span>❋</span>"}</div>
+            <div class="account-order-product-content"><strong>${escapeHTML(productName)}</strong>${variantDescription ? `<small>${escapeHTML(variantDescription)}</small>` : ""}<span>${Number(item.quantity) || 0} × ${escapeHTML(formatCurrency(item.unit_price))}</span>${productId ? hienThiTrangThaiDanhGia(productId, orderCompleted) : ""}</div>
             <strong class="account-order-product-tong">${escapeHTML(formatCurrency(item.line_total))}</strong>
-          </div>${hienThiBieuMauDanhGia(productId, item.product_name)}`;
+          </div>${productId ? hienThiBieuMauDanhGia(productId, productName) : ""}`;
           })
           .join("")
       : '<p class="account-order-detail-empty">Đơn hàng không có thông tin sản phẩm.</p>';
@@ -682,7 +689,7 @@ export async function mountAccount() {
           `/orders/${encodeURIComponent(orderId)}`,
         );
         if (!result.data)
-          throw new Error("Máy chủ không trả chi tiết đơn hàng.");
+          throw new Error("Không thể tải chi tiết đơn hàng.");
         selectedOrder = result.data;
       } catch (error) {
         if (error.status !== 401)
@@ -846,7 +853,7 @@ export async function mountAccount() {
         });
         if (!result.user)
           throw new Error(
-            "Máy chủ không trả thông tin tài khoản sau khi tải ảnh.",
+            "Không thể xác nhận cập nhật ảnh hồ sơ.",
           );
         if (avatarPreview) URL.revokeObjectURL(avatarPreview);
         avatarPreview = "";
@@ -1060,7 +1067,7 @@ export async function mountAccount() {
         });
         if (!result.user)
           throw new Error(
-            "Máy chủ không trả thông tin tài khoản sau khi cập nhật.",
+            "Không thể xác nhận thay đổi hồ sơ.",
           );
         capNhatNguoiDung(result.user);
         profileDraft = null;
@@ -1146,7 +1153,7 @@ export async function mountAccount() {
     '<div class="account-loading-card"><span class="account-loading-spinner"></span><p>Đang tải thông tin tài khoản...</p></div>';
   try {
     const result = await guiYeuCauTaiKhoanNoiBo("/auth/me");
-    if (!result.user) throw new Error("Máy chủ không trả thông tin tài khoản.");
+    if (!result.user) throw new Error("Không thể tải thông tin tài khoản.");
     capNhatNguoiDung(result.user);
     hienThiTrangTaiKhoan();
   } catch (error) {

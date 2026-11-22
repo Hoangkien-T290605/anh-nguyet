@@ -1,3 +1,4 @@
+<!-- Quản trị đánh giá: lọc theo sản phẩm và kiểm duyệt nội dung/ảnh của khách hàng. -->
 <!doctype html>
 <html lang="vi">
   <head>
@@ -18,12 +19,50 @@
           <section class="admin-page-heading">
             <span>ĐIỀU HÀNH CỬA HÀNG</span>
             <h1>Quản lý đánh giá</h1>
-            <p>Ẩn hoặc xóa nội dung đánh giá không phù hợp.</p>
+            <p>Theo dõi thống kê thực tế và kiểm duyệt đánh giá sản phẩm.</p>
           </section>
           <div class="products-page-primary">
+            <section class="admin-review-summary" aria-label="Tổng quan đánh giá">
+              <article><span>Tổng lượt đánh giá</span><strong data-review-total>—</strong></article>
+              <article><span>Đang hiển thị</span><strong data-review-visible>—</strong></article>
+              <article><span>Đã ẩn</span><strong data-review-hidden>—</strong></article>
+              <article><span>Điểm trung bình</span><strong data-review-average>—</strong><small>Chỉ tính đánh giá đang hiển thị</small></article>
+            </section>
+            <p class="admin-reviews-limit-note" data-review-summary-note role="status">Đang tải thống kê...</p>
+            <section class="admin-review-products" aria-labelledby="admin-review-products-title">
+              <div class="admin-review-section-heading">
+                <div>
+                  <span class="admin-eyebrow">THEO TỪNG SẢN PHẨM</span>
+                  <h2 id="admin-review-products-title">Thống kê đánh giá theo sản phẩm</h2>
+                  <p>Theo dõi số lượng và chất lượng đánh giá của từng sản phẩm</p>
+                </div>
+                <div class="admin-review-product-heading-actions">
+                  <span class="admin-review-product-count" data-review-products-count>Đang tải...</span>
+                  <button type="button" class="admin-review-expand-button" data-review-products-toggle aria-expanded="false">
+                    <span data-review-products-toggle-icon aria-hidden="true">⌄</span>
+                    <span data-review-products-toggle-text>Xem thống kê</span>
+                  </button>
+                </div>
+              </div>
+              <p class="admin-reviews-product-message" data-review-products-message role="status">Đang tải thống kê sản phẩm...</p>
+              <div class="admin-review-products-body" data-review-products-body hidden>
+                <div class="admin-products-table-wrap admin-review-products-table-wrap" data-review-products-wrap>
+                  <table class="admin-review-products-table">
+                    <thead><tr><th>Sản phẩm</th><th>Tổng lượt</th><th>Đã ẩn</th><th>5 sao</th><th>4 sao</th><th>3 sao</th><th>2 sao</th><th>1 sao</th><th>Điểm TB</th></tr></thead>
+                    <tbody data-review-products-rows></tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+            <section id="admin-review-list" class="admin-review-list-section" aria-label="Danh sách đánh giá">
             <section class="admin-reviews-toolbar" aria-label="Tìm kiếm và lọc đánh giá">
               <label>Tìm đánh giá
                 <input type="search" data-review-search placeholder="Khách hàng, sản phẩm hoặc nội dung" autocomplete="off" />
+              </label>
+              <label>Sản phẩm
+                <select data-review-product>
+                  <option value="all">Tất cả sản phẩm</option>
+                </select>
               </label>
               <label>Số sao
                 <select data-review-rating>
@@ -42,13 +81,20 @@
                   <option value="hidden">Đã ẩn</option>
                 </select>
               </label>
+              <label>Từ ngày
+                <input type="date" data-review-from />
+              </label>
+              <label>Đến ngày
+                <input type="date" data-review-to />
+              </label>
             </section>
-            <p class="admin-reviews-limit-note">Bộ lọc áp dụng trên danh sách API trả về (tối đa 200 đánh giá gần nhất).</p>
+            <p class="admin-reviews-limit-note">Sử dụng bộ lọc để xem đúng nhóm đánh giá cần quản lý.</p>
             <p class="admin-reviews-feedback" data-review-feedback role="status" aria-live="polite"></p>
             <div id="admin-reviews-root" aria-live="polite">
               <div class="checkout-loading"><span class="account-loading-spinner"></span><p>Đang tải đánh giá...</p></div>
             </div>
             <nav class="admin-reviews-pagination" data-review-pagination aria-label="Phân trang đánh giá" hidden></nav>
+            </section>
           </div>
         </main>
       </div>

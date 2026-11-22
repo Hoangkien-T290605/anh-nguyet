@@ -18,6 +18,10 @@ Tailwind được đóng gói sẵn trong `site.css`; không có CDN hoặc CSS 
 
 Admin dùng `admin-login.html`; Nhân viên dùng `employee-login.html`. Các trang gọi Backend xác minh JWT và role trước khi render, còn Backend áp dụng quyền riêng trên từng API. Admin quản lý quyền trong `admin-employees.html`: cấp quyền tài khoản Customer đã có hoặc gửi email mời tới `employee-invite.html` để người nhận tự thiết lập mật khẩu. Lời mời chỉ dùng một lần, hết hạn sau 48 giờ; yêu cầu cấu hình `FRONTEND_BASE_URL` và SMTP ở Backend. Migration `014_employee_roles_and_accounts.sql` phải được triển khai qua runner an toàn trước khi mở các API Employee; thiếu schema không chặn chức năng Admin hiện có. Lịch sử/điều chỉnh kho cần migration `005`; tra cứu Voucher cần `004`, `006` và `007`.
 
+## Variant sản phẩm
+
+Admin quản lý sản phẩm và các Variant bên trong tại `admin-products.html`. Trang `admin-combos.html` cũ chỉ chuyển hướng sang trang Quản lý sản phẩm để tương thích liên kết cũ. Khách chọn thuộc tính/Variant ngay trong trang chi tiết, xem giá và tồn kho theo Variant rồi thêm đúng Variant vào giỏ. Không còn danh sách/chi tiết Combo, upload ảnh Combo hoặc checkout Combo.
+
 ## Hình ảnh
 
 Ảnh mới được Backend phục vụ từ `/uploads/avatars/`, `/uploads/products/` và `/uploads/reviews/`. Ảnh sản phẩm cũ lưu bằng tên file vẫn được tải từ `images/products/`. `server/uploads/` không nằm trong Git; cần sao lưu cùng database khi bàn giao.

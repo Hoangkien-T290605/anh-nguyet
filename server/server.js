@@ -1,4 +1,6 @@
-// API Express của Ánh Nguyệt; giữ hợp đồng JSON trong khi ánh xạ tên DB tiếng Việt.
+// Backend Express của Ánh Nguyệt.
+// Tệp này kết hợp xác thực, phân quyền, API sản phẩm, giỏ hàng, COD, đơn hàng,
+// tồn kho, voucher, đánh giá, địa chỉ và tài nguyên upload ảnh của toàn bộ website.
 const express = require("express");
 const cors = require("cors");
 const mysql = require("mysql2/promise");
@@ -13,6 +15,10 @@ const {
   luuAnhSanPhamCucBo,
   tenTepGalleryQuanTriDuoc,
 } = require("./product-image-storage");
+const {
+  createVariantComboRouter,
+  verifyPriceToken,
+} = require("./variant-combo-routes");
 require("dotenv").config();
 
 const app = express();
@@ -90,6 +96,7 @@ const uploadProductGallery = multer({
     callback(null, true);
   },
 }).array("images", 10);
+
 
 function kiemTraMaSanPhamGallery(req, res, next) {
   const productId = Number(req.params.id);
@@ -559,6 +566,11 @@ let coBangDanhMuc = false;
 let coBangLichSuTonKho = false;
 let coBangCauHinhVanChuyen = false;
 let coBangKhuVucVanChuyen = false;
+let coBangVariant = false;
+let coCotVariantOrderItem = false;
+let coCotVariantInventory = false;
+let coBangVariantCart = false;
+let coBangOrderItemComponents = false;
 let coCotSnapshotKhuVucVanChuyen = false;
 let coCotTrangThaiLuotVoucher = false;
 let coCotMetadataVoucher = false;
@@ -1123,6 +1135,13 @@ function yeuCauSchemaNhanVien(res) {
   return true;
 }
 
+app.use(createVariantComboRouter({
+  pool,
+  authenticate: xacThucToken,
+  adminOnly: yeuCauQuyenQuanTri,
+  staffOnly: yeuCauQuyenNhanVien,
+}));
+
 // Kiểm tra dữ liệu sản phẩm
 // Kiểm tra các trường sản phẩm trước khi tạo mới hoặc cập nhật.
 function kiemTraDuLieuSanPham(body, partial = false) {
@@ -1447,6 +1466,14 @@ async function kiemTraVoucher(connection, code, subtotalCents, lock = false, cus
 
 // Chuẩn hóa một dòng hàng lưu tại thời điểm khách đặt đơn.
 function chuanHoaChiTietDonHang(row) {
+  let optionSnapshot = row.variant_options_snapshot || null;
+  if (typeof optionSnapshot === "string") {
+    try {
+      optionSnapshot = JSON.parse(optionSnapshot);
+    } catch {
+      optionSnapshot = null;
+    }
+  }
   return {
     id: String(row.id),
     product_id: row.product_id === null ? null : Number(row.product_id),
@@ -1456,6 +1483,16 @@ function chuanHoaChiTietDonHang(row) {
     unit_price: Number(row.unit_price),
     quantity: Number(row.quantity),
     line_total: Number(row.line_total),
+    item_type: row.item_type || "product",
+    variant_id: row.variant_id == null ? null : Number(row.variant_id),
+    variant_sku: row.variant_sku_snapshot || null,
+    variant_options: Array.isArray(optionSnapshot) ? optionSnapshot : null,
+    combo_id: row.combo_id == null ? null : Number(row.combo_id),
+    combo_revision_id: row.combo_revision_id == null ? null : Number(row.combo_revision_id),
+    combo_name: row.combo_name_snapshot || null,
+    combo_revision: row.combo_revision_snapshot == null ? null : Number(row.combo_revision_snapshot),
+    bundle_quantity: Number(row.bundle_quantity || 1),
+    components: [],
   };
 }
 
@@ -1492,9 +1529,12 @@ function chuanHoaDonHang(row, items = []) {
 async function layChiTietDonHang(connection, orderIds) {
   if (!orderIds.length) return new Map();
   const placeholders = orderIds.map(() => "?").join(",");
+  const variantColumns = coCotVariantOrderItem
+    ? ", item_type, variant_id, variant_sku_snapshot, variant_options_snapshot, combo_id, combo_revision_id, combo_name_snapshot, combo_revision_snapshot, bundle_quantity"
+    : "";
   const [rows] = await connection.execute(
     `SELECT id, order_id, product_id, product_name, product_category,
-            product_image, unit_price, quantity, line_total
+            product_image, unit_price, quantity, line_total${variantColumns}
      FROM order_items
      WHERE order_id IN (${placeholders})
      ORDER BY id ASC`,
@@ -1506,7 +1546,69 @@ async function layChiTietDonHang(connection, orderIds) {
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(chuanHoaChiTietDonHang(row));
   }
+  const comboItemIds = rows
+    .filter((row) => row.item_type === "combo")
+    .map((row) => Number(row.id));
+  if (coBangOrderItemComponents && comboItemIds.length) {
+    const [components] = await connection.execute(
+      `SELECT order_item_id, component_no, product_id, variant_id,
+              product_name_snapshot, product_category_snapshot, product_image_snapshot,
+              variant_sku_snapshot, options_snapshot, quantity_per_bundle, quantity_total,
+              allocated_unit_price, allocated_line_total
+       FROM order_item_components
+       WHERE order_item_id IN (${comboItemIds.map(() => "?").join(",")})
+       ORDER BY order_item_id, component_no`,
+      comboItemIds,
+    );
+    const byItem = new Map();
+    for (const component of components) {
+      let options = component.options_snapshot;
+      if (typeof options === "string") {
+        try { options = JSON.parse(options); } catch { options = null; }
+      }
+      const values = byItem.get(Number(component.order_item_id)) || [];
+      values.push({
+        component_no: Number(component.component_no),
+        product_id: component.product_id == null ? null : Number(component.product_id),
+        variant_id: component.variant_id == null ? null : Number(component.variant_id),
+        product_name: component.product_name_snapshot,
+        category: component.product_category_snapshot,
+        image: component.product_image_snapshot,
+        sku: component.variant_sku_snapshot,
+        options: Array.isArray(options) ? options : [],
+        quantity_per_bundle: Number(component.quantity_per_bundle),
+        quantity_total: Number(component.quantity_total),
+        allocated_unit_price: Number(component.allocated_unit_price),
+        allocated_line_total: Number(component.allocated_line_total),
+      });
+      byItem.set(Number(component.order_item_id), values);
+    }
+    for (const orderItems of grouped.values()) {
+      for (const item of orderItems) {
+        if (item.item_type === "combo") item.components = byItem.get(Number(item.id)) || [];
+      }
+    }
+  }
   return grouped;
+}
+
+async function layAnhChupTuyChonVariant(connection, variantId) {
+  const [rows] = await connection.execute(
+    `SELECT groups.id AS group_id, groups.name AS name,
+            option_values.id AS value_id, option_values.value AS value
+     FROM product_variant_option_values mapping
+     INNER JOIN product_option_groups groups ON groups.id = mapping.option_group_id
+     INNER JOIN product_option_values option_values ON option_values.id = mapping.option_value_id
+     WHERE mapping.variant_id = ?
+     ORDER BY groups.sort_order, groups.id`,
+    [variantId],
+  );
+  return rows.map((row) => ({
+    group_id: Number(row.group_id),
+    name: row.name,
+    value_id: Number(row.value_id),
+    value: row.value,
+  }));
 }
 
 // Đồng bộ địa chỉ mặc định vào hồ sơ tài khoản
@@ -2659,10 +2761,14 @@ app.delete("/api/auth/addresses/:id", xacThucToken, async (req, res) => {
 // =========================
 // API SẢN PHẨM
 // =========================
+// Nhóm tuyến này đọc/cập nhật sản phẩm, danh mục, ảnh chính, gallery và thông tin chi tiết.
+// Giá tồn kho tổng phải giữ tương thích với Variant; thay đổi tồn kho được chuyển sang inventory riêng.
 
 // =========================
 // API ĐƠN HÀNG
 // =========================
+// Nhóm tuyến này tạo đơn COD, đối chiếu giá/tồn Variant, lưu snapshot và tạo movement tồn kho.
+// Trong transaction phải khóa giỏ, sản phẩm/Variant và kiểm tra Idempotency-Key trước khi ghi đơn.
 
 // Cart state is private to the authenticated account; prices always come from products.
 app.get("/api/cart", xacThucToken, async (req, res) => {
@@ -2894,6 +3000,7 @@ app.delete("/api/admin/categories/:id", xacThucToken, yeuCauQuyenQuanTri, async 
   } finally { connection?.release(); }
 });
 
+// Nhóm API cấu hình vận chuyển; Admin thiết lập vùng giao và mức phí, COD dùng dữ liệu này lúc tạo đơn.
 app.get("/api/admin/shipping", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (!coBangCauHinhVanChuyen) return res.status(503).json({ success: false, message: "Cấu hình vận chuyển chưa được khởi tạo trong database" });
   try {
@@ -2972,6 +3079,7 @@ app.put("/api/admin/shipping/regions/:id", xacThucToken, yeuCauQuyenQuanTri, asy
   }
 });
 
+// Nhóm API tồn kho; Employee/Admin xem tổng tồn, điều chỉnh Variant và xem lịch sử biến động.
 app.get("/api/admin/inventory", xacThucToken, yeuCauQuyenNhanVien, async (req, res) => {
   try {
     const page = req.query.page === undefined ? 1 : docSoNguyenDuong(req.query.page, "Số trang");
@@ -2980,17 +3088,20 @@ app.get("/api/admin/inventory", xacThucToken, yeuCauQuyenNhanVien, async (req, r
     const query = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
     const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 100) : "";
     const status = ["all", "available", "low", "out"].includes(req.query.status) ? req.query.status : "all";
+    const stockExpression = coBangVariant
+      ? "CASE WHEN EXISTS (SELECT 1 FROM product_variants variant WHERE variant.product_id = products.id) THEN COALESCE((SELECT SUM(variant.stock) FROM product_variants variant WHERE variant.product_id = products.id), 0) ELSE products.stock END"
+      : "products.stock";
     const conditions = [], params = [];
     if (query) { conditions.push("(name LIKE ? OR CAST(id AS CHAR) = ?)"); params.push(`%${query}%`, query); }
     if (category) { conditions.push("category = ?"); params.push(category); }
-    if (status === "available") conditions.push("stock > 5");
-    if (status === "low") conditions.push("stock BETWEEN 1 AND 5");
-    if (status === "out") conditions.push("stock = 0");
+    if (status === "available") conditions.push(`${stockExpression} > 5`);
+    if (status === "low") conditions.push(`${stockExpression} BETWEEN 1 AND 5`);
+    if (status === "out") conditions.push(`${stockExpression} = 0`);
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
     const [[count]] = await pool.execute(`SELECT COUNT(*) AS total FROM products ${where}`, params);
-    const [rows] = await pool.execute(`SELECT id, name, category, image, stock, active FROM products ${where} ORDER BY stock ASC, name ASC LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
+    const [rows] = await pool.execute(`SELECT id, name, category, image, ${stockExpression} AS stock, active FROM products ${where} ORDER BY stock ASC, name ASC LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
     const [categories] = await pool.execute("SELECT DISTINCT category AS name FROM products WHERE category <> '' ORDER BY category ASC");
-    return res.json({ success: true, history_available: coBangLichSuTonKho, can_adjust: coBangLichSuTonKho, data: rows.map((row) => ({ ...row, id: Number(row.id), stock: Number(row.stock), active: Boolean(row.active) })), categories: categories.map((row) => row.name), pagination: { page, limit, total: Number(count.total), total_pages: Math.max(1, Math.ceil(Number(count.total) / limit)) } });
+    return res.json({ success: true, history_available: coBangLichSuTonKho, can_adjust: coBangLichSuTonKho && !coBangVariant, variant_adjustment_available: coBangVariant && coCotVariantInventory, stock_basis: coBangVariant ? "sum_of_variants" : "product", data: rows.map((row) => ({ ...row, id: Number(row.id), stock: Number(row.stock), active: Boolean(row.active) })), categories: categories.map((row) => row.name), pagination: { page, limit, total: Number(count.total), total_pages: Math.max(1, Math.ceil(Number(count.total) / limit)) } });
   } catch (error) {
     if (error instanceof LoiApiDonHang) return res.status(error.status).json({ success: false, message: error.message });
     console.error("Lỗi tải tồn kho Admin:", error.code || "UNKNOWN");
@@ -3003,7 +3114,10 @@ app.get("/api/admin/inventory/:productId/movements", xacThucToken, yeuCauQuyenNh
   const productId = Number(req.params.productId);
   if (!Number.isSafeInteger(productId) || productId < 1) return res.status(400).json({ success: false, message: "Mã sản phẩm không hợp lệ" });
   try {
-    const [rows] = await pool.execute(`SELECT m.id, m.movement_type, m.quantity, m.stock_before, m.stock_after, m.note, m.created_at, u.full_name AS admin_name FROM inventory_movements m LEFT JOIN users u ON u.id = m.admin_user_id WHERE m.product_id = ? ORDER BY m.id DESC LIMIT 100`, [productId]);
+    const variantColumns = coCotVariantInventory
+      ? ", m.variant_id, m.order_item_id"
+      : "";
+    const [rows] = await pool.execute(`SELECT m.id, m.movement_type, m.quantity, m.stock_before, m.stock_after, m.note, m.created_at${variantColumns}, u.full_name AS admin_name FROM inventory_movements m LEFT JOIN users u ON u.id = m.admin_user_id WHERE m.product_id = ? ORDER BY m.id DESC LIMIT 100`, [productId]);
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Lỗi tải lịch sử tồn kho:", error.code || "UNKNOWN");
@@ -3014,6 +3128,24 @@ app.get("/api/admin/inventory/:productId/movements", xacThucToken, yeuCauQuyenNh
 app.post("/api/admin/inventory/:productId/movements", xacThucToken, yeuCauQuyenNhanVien, async (req, res) => {
   if (!coBangLichSuTonKho) return res.status(503).json({ success: false, message: "Lịch sử tồn kho chưa được kích hoạt" });
   const productId = Number(req.params.productId);
+  if (coBangVariant) {
+    try {
+      const [[variant]] = await pool.execute(
+        "SELECT id FROM product_variants WHERE product_id = ? LIMIT 1",
+        [productId],
+      );
+      if (variant) {
+        return res.status(409).json({
+          success: false,
+          code: "VARIANT_INVENTORY_REQUIRED",
+          message: "Sản phẩm đã có Variant; hãy điều chỉnh tồn kho theo Variant.",
+        });
+      }
+    } catch (error) {
+      console.error("Lỗi xác minh tồn kho Variant:", error.code || "UNKNOWN");
+      return res.status(503).json({ success: false, message: "Không thể xác minh tồn kho Variant" });
+    }
+  }
   const { movement_type: movementType, quantity, note } = req.body || {};
   if (!Number.isSafeInteger(productId) || productId < 1 || !["inbound", "outbound"].includes(movementType) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000 || typeof note !== "string" || !note.trim() || note.trim().length > 500) return res.status(400).json({ success: false, message: "Thông tin điều chỉnh tồn kho không hợp lệ" });
   let connection;
@@ -3737,6 +3869,7 @@ app.get("/api/employee/dashboard", xacThucToken, yeuCauQuyenNhanVien, async (_re
   }
 });
 
+// Nhóm API Voucher; hỗ trợ tra cứu Employee, quản trị Admin và xác minh điều kiện ở checkout.
 app.get("/api/employee/vouchers", xacThucToken, yeuCauQuyenNhanVien, async (_req, res) => {
   if (voucherTableUnavailable(res)) return;
   try {
@@ -4044,11 +4177,71 @@ app.post("/api/vouchers/validate", xacThucTokenTuyChon, async (req, res) => {
     const code = chuanHoaMaVoucher(req.body?.code);
     if (!code) throw new LoiApiDonHang(400, "Vui lòng nhập mã giảm giá");
     if (!Array.isArray(req.body?.items) || req.body.items.length < 1 || req.body.items.length > 100) throw new LoiApiDonHang(400, "Danh sách sản phẩm không hợp lệ");
-    const items = req.body.items.map((item, index) => ({ productId: docSoNguyenDuong(item?.product_id, `Mã sản phẩm thứ ${index + 1}`), quantity: docSoNguyenDuong(item?.quantity, `Số lượng thứ ${index + 1}`) }));
-    if (new Set(items.map(({ productId }) => productId)).size !== items.length || items.some(({ quantity }) => quantity > 1000000)) throw new LoiApiDonHang(400, "Sản phẩm hoặc số lượng không hợp lệ");
-    const ids = items.map((item) => item.productId).sort((a, b) => a - b);
+    const items = req.body.items.map((item, index) => {
+      if (item?.item_type === "combo" || item?.combo_id != null) {
+        throw new LoiApiDonHang(503, "Áp dụng voucher cho Combo chưa được kích hoạt");
+      }
+      return {
+        productId: docSoNguyenDuong(item?.product_id, `Mã sản phẩm thứ ${index + 1}`),
+        variantId: item?.variant_id == null
+          ? null
+          : docSoNguyenDuong(item.variant_id, `Mã Variant thứ ${index + 1}`),
+        quantity: docSoNguyenDuong(item?.quantity, `Số lượng thứ ${index + 1}`),
+      };
+    });
+    const lineKeys = items.map((item) => item.variantId === null
+      ? `product:${item.productId}`
+      : `variant:${item.variantId}`);
+    if (new Set(lineKeys).size !== items.length || items.some(({ quantity }) => quantity > 1000000)) throw new LoiApiDonHang(400, "Sản phẩm hoặc số lượng không hợp lệ");
+    const ids = [...new Set(items.map((item) => item.productId))].sort((a, b) => a - b);
     const [products] = await pool.execute(`SELECT id, price, active, stock FROM products WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
     const productMap = new Map(products.map((product) => [Number(product.id), product]));
+    const usesVariantInventory = coBangVariant &&
+      coCotVariantOrderItem &&
+      coCotVariantInventory;
+    if (!usesVariantInventory && items.some((item) => item.variantId !== null)) {
+      throw new LoiApiDonHang(503, "Xác minh giá Variant chưa được kích hoạt");
+    }
+    if (usesVariantInventory) {
+      const unresolved = items.filter((item) => item.variantId === null);
+      if (unresolved.length) {
+        const unresolvedIds = [...new Set(unresolved.map((item) => item.productId))];
+        const [defaults] = await pool.execute(
+          `SELECT id, product_id FROM product_variants
+           WHERE is_default = 1 AND product_id IN (${unresolvedIds.map(() => "?").join(",")})`,
+          unresolvedIds,
+        );
+        const defaultByProduct = new Map(defaults.map((row) => [Number(row.product_id), Number(row.id)]));
+        for (const item of unresolved) item.variantId = defaultByProduct.get(item.productId) || null;
+        if (unresolved.some((item) => item.variantId === null)) {
+          throw new LoiApiDonHang(409, "Sản phẩm chưa có Variant mặc định");
+        }
+      }
+      if (new Set(items.map((item) => item.variantId)).size !== items.length) {
+        throw new LoiApiDonHang(400, "Variant trùng lặp trong giỏ hàng");
+      }
+      const variantIds = [...new Set(items.map((item) => item.variantId))].sort((a, b) => a - b);
+      const [variants] = await pool.execute(
+        `SELECT id, product_id, price, stock, is_active FROM product_variants
+         WHERE id IN (${variantIds.map(() => "?").join(",")})`,
+        variantIds,
+      );
+      const variantMap = new Map(variants.map((variant) => [Number(variant.id), variant]));
+      let subtotalCents = 0n;
+      for (const item of items) {
+        const product = productMap.get(item.productId);
+        const variant = variantMap.get(item.variantId);
+        if (!product || !product.active || !variant || !variant.is_active ||
+            Number(variant.product_id) !== item.productId ||
+            Number(variant.stock) < item.quantity) {
+          throw new LoiApiDonHang(409, "Giỏ hàng có Variant không còn khả dụng hoặc không đủ tồn kho");
+        }
+        subtotalCents += doiSangSoTienXu(variant.price) * BigInt(item.quantity);
+      }
+      if (subtotalCents > 99999999999999n) throw new LoiApiDonHang(400, "Tổng tiền giỏ hàng vượt giới hạn cho phép");
+      const checked = await kiemTraVoucher(pool, code, subtotalCents, false, req.user?.id ?? null);
+      return res.json({ success: true, data: { code: checked.voucher.code, campaign_name: checked.voucher.campaign_name, description: checked.voucher.description || null, discount_type: checked.voucher.discount_type, discount_value: Number(checked.voucher.discount_value), minimum_subtotal: Number(checked.voucher.minimum_subtotal), maximum_discount: checked.voucher.maximum_discount == null ? null : Number(checked.voucher.maximum_discount), subtotal: Number(doiTuSoTienXu(subtotalCents)), discount_amount: Number(doiTuSoTienXu(checked.discountCents)), total_after_discount: Number(doiTuSoTienXu(subtotalCents - checked.discountCents)) } });
+    }
     let subtotalCents = 0n;
     for (const item of items) {
       const product = productMap.get(item.productId);
@@ -4142,10 +4335,28 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
         throw new LoiApiDonHang(400, `Sản phẩm thứ ${index + 1} không hợp lệ`);
       }
+      if (item.item_type === "combo" || item.combo_id != null) {
+        throw new LoiApiDonHang(410, "Chức năng Combo đã được thay thế bởi biến thể sản phẩm");
+      }
       const productId = docSoNguyenDuong(
         item.product_id,
         `Mã sản phẩm thứ ${index + 1}`,
       );
+      const variantId = item.variant_id === undefined || item.variant_id === null
+        ? null
+        : docSoNguyenDuong(item.variant_id, `Mã Variant thứ ${index + 1}`);
+      if (variantId !== null &&
+          (!coBangVariant || !coCotVariantOrderItem || !coCotVariantInventory)) {
+        throw new LoiApiDonHang(503, "Checkout Variant chưa được kích hoạt đầy đủ; đơn hàng chưa được tạo");
+      }
+      if (variantId !== null &&
+          ((typeof item.price_snapshot !== "string" && typeof item.price_snapshot !== "number") ||
+            !/^\d{1,10}(?:\.\d{1,2})?$/.test(String(item.price_snapshot)) ||
+            (item.price_confirmation_token !== undefined &&
+              (typeof item.price_confirmation_token !== "string" ||
+                item.price_confirmation_token.length > 2048)))) {
+        throw new LoiApiDonHang(400, "Thiếu giá đã xác nhận hoặc token báo giá Variant không hợp lệ");
+      }
       const quantity = docSoNguyenDuong(
         item.quantity,
         `Số lượng sản phẩm thứ ${index + 1}`,
@@ -4156,16 +4367,37 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
           "Số lượng mỗi sản phẩm vượt giới hạn cho phép",
         );
       }
-      return { productId, quantity };
+      return {
+        itemType: "product",
+        productId,
+        variantId,
+        quantity,
+        priceSnapshot: item.price_snapshot,
+        priceConfirmationToken: item.price_confirmation_token,
+      };
     });
 
-    const requestedIds = requestedItems.map((item) => item.productId);
-    if (new Set(requestedIds).size !== requestedIds.length) {
+    const requestKeys = requestedItems.map((item) => item.itemType === "combo"
+      ? `combo:${item.comboId}:${item.comboRevisionId}:${item.components
+        .slice().sort((left, right) => left.variantId - right.variantId)
+        .map((component) => `${component.variantId}:${component.quantityPerBundle}`).join(",")}`
+      : item.variantId === null
+        ? `product:${item.productId}`
+        : `variant:${item.variantId}`,
+    );
+    if (new Set(requestKeys).size !== requestKeys.length) {
       throw new LoiApiDonHang(
         400,
-        "Mỗi sản phẩm chỉ được xuất hiện một lần trong đơn hàng",
+        "Mỗi sản phẩm, Variant hoặc cấu hình Combo chỉ được xuất hiện một lần trong đơn hàng",
       );
     }
+    const hasComboItems = requestedItems.some((item) => item.itemType === "combo");
+    if (hasComboItems && voucherCode) {
+      throw new LoiApiDonHang(400, "Combo không áp dụng Voucher trong phiên bản này");
+    }
+    let requestedIds = [...new Set(
+      requestedItems.filter((item) => item.itemType === "product").map((item) => item.productId),
+    )];
 
     const suppliedIdempotencyKey = req.get("Idempotency-Key");
     if (
@@ -4186,7 +4418,18 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
       ...(voucherCode ? { voucher_code: voucherCode } : {}),
       items: requestedItems
         .slice()
-        .sort((left, right) => left.productId - right.productId),
+        .sort((left, right) => String(left.itemType).localeCompare(String(right.itemType)) ||
+          Number(left.productId || left.comboId) - Number(right.productId || right.comboId) ||
+          Number(left.variantId || left.comboRevisionId || 0) - Number(right.variantId || right.comboRevisionId || 0))
+        .map((item) => item.itemType === "combo"
+          ? {
+            itemType: "combo", comboId: item.comboId, comboRevisionId: item.comboRevisionId,
+            bundleQuantity: item.bundleQuantity,
+            components: item.components.slice().sort((left, right) => left.variantId - right.variantId),
+          }
+          : item.variantId === null
+            ? { productId: item.productId, quantity: item.quantity }
+            : { productId: item.productId, variantId: item.variantId, quantity: item.quantity }),
     };
     requestFingerprint = crypto
       .createHash("sha256")
@@ -4256,6 +4499,50 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
       shippingDetails = addressRows[0];
     }
 
+    const usesVariantInventory = coBangVariant &&
+      coCotVariantOrderItem &&
+      coCotVariantInventory;
+    const storedCartPrices = new Map();
+    if (req.user && usesVariantInventory && coBangVariantCart) {
+      const [cartRows] = await connection.execute(
+        `SELECT variant_id, unit_price_snapshot
+         FROM cart_items
+         WHERE user_id = ? AND item_type = 'variant'
+         FOR UPDATE`,
+        [req.user.id],
+      );
+      for (const row of cartRows) {
+        storedCartPrices.set(Number(row.variant_id), String(row.unit_price_snapshot));
+      }
+      if (hasComboItems) {
+        await connection.execute(
+          `SELECT id FROM cart_items
+           WHERE user_id = ? AND item_type = 'combo' FOR UPDATE`,
+          [req.user.id],
+        );
+      }
+    }
+
+    const comboVariantIds = [...new Set(requestedItems
+      .filter((item) => item.itemType === "combo")
+      .flatMap((item) => item.components.map((component) => component.variantId)))].sort((a, b) => a - b);
+    const comboProductByVariant = new Map();
+    if (comboVariantIds.length) {
+      const [references] = await connection.execute(
+        `SELECT id, product_id FROM product_variants
+         WHERE id IN (${comboVariantIds.map(() => "?").join(",")})`,
+        comboVariantIds,
+      );
+      if (references.length !== comboVariantIds.length) {
+        throw new LoiApiDonHang(409, "Một Variant thành phần Combo không còn tồn tại");
+      }
+      for (const reference of references) {
+        comboProductByVariant.set(Number(reference.id), Number(reference.product_id));
+        requestedIds.push(Number(reference.product_id));
+      }
+      requestedIds = [...new Set(requestedIds)];
+    }
+
     const productsById = new Map();
     for (const productId of [...requestedIds].sort((a, b) => a - b)) {
       const [productRows] = await connection.execute(
@@ -4275,30 +4562,268 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
           `Sản phẩm “${product.name}” hiện không kinh doanh`,
         );
       }
-      const requested = requestedItems.find(
-        (item) => item.productId === productId,
-      );
-      if (Number(product.stock) < requested.quantity) {
-        throw new LoiApiDonHang(
-          409,
-          `Sản phẩm “${product.name}” không đủ tồn kho`,
-        );
-      }
       productsById.set(productId, product);
     }
 
-    const orderItems = requestedItems.map(({ productId, quantity }) => {
-      const product = productsById.get(productId);
-      const unitPriceCents = doiSangSoTienXu(product.price);
-      const lineTotalCents = unitPriceCents * BigInt(quantity);
+    const variantsById = new Map();
+    if (usesVariantInventory) {
+      const unresolvedProductIds = [...new Set(
+        requestedItems
+          .filter((item) => item.itemType === "product" && item.variantId === null)
+          .map((item) => item.productId),
+      )].sort((a, b) => a - b);
+      if (unresolvedProductIds.length) {
+        const [defaultRows] = await connection.execute(
+          `SELECT id, product_id
+           FROM product_variants
+           WHERE is_default = 1 AND product_id IN (${unresolvedProductIds.map(() => "?").join(",")})
+           ORDER BY id`,
+          unresolvedProductIds,
+        );
+        const defaultsByProduct = new Map(
+          defaultRows.map((row) => [Number(row.product_id), Number(row.id)]),
+        );
+        for (const item of requestedItems) {
+          if (item.variantId !== null) continue;
+          const defaultVariantId = defaultsByProduct.get(item.productId);
+          if (!defaultVariantId) {
+            throw new LoiApiDonHang(
+              409,
+              `Sản phẩm “${productsById.get(item.productId).name}” chưa có Variant mặc định`,
+            );
+          }
+          item.variantId = defaultVariantId;
+          item.legacyProductRequest = true;
+        }
+      }
+
+      const orderVariantKeys = requestedItems
+        .filter((item) => item.itemType === "product")
+        .map((item) => item.variantId);
+      if (new Set(orderVariantKeys).size !== orderVariantKeys.length) {
+        throw new LoiApiDonHang(
+          400,
+          "Các dòng hàng trùng Variant phải được gộp trước khi thanh toán",
+        );
+      }
+
+      const variantKeys = [...new Set([...orderVariantKeys, ...comboVariantIds])];
+      for (const variantId of [...variantKeys].sort((a, b) => a - b)) {
+        const [[variant]] = await connection.execute(
+          `SELECT id, product_id, sku, price, stock, image, is_active
+           FROM product_variants
+           WHERE id = ?
+           FOR UPDATE`,
+          [variantId],
+        );
+        if (!variant || !variant.is_active) {
+          throw new LoiApiDonHang(409, "Một Variant trong giỏ hàng không còn kinh doanh");
+        }
+        const item = requestedItems.find((candidate) =>
+          candidate.itemType === "product" && candidate.variantId === variantId);
+        if (item) {
+          if (Number(variant.product_id) !== item.productId) {
+            throw new LoiApiDonHang(400, "Variant không thuộc sản phẩm đã gửi");
+          }
+          const product = productsById.get(item.productId);
+          const savedPrice = item.priceSnapshot == null
+            ? null
+            : doiSangSoTienXu(String(item.priceSnapshot));
+          const currentPrice = doiSangSoTienXu(String(variant.price));
+          const accountCartPrice = storedCartPrices.get(variantId);
+          const accountPriceChanged = accountCartPrice !== undefined &&
+            doiSangSoTienXu(accountCartPrice) !== currentPrice;
+          const submittedPriceChanged = savedPrice !== null &&
+            savedPrice !== currentPrice;
+          if ((accountPriceChanged || submittedPriceChanged) &&
+              !verifyPriceToken(
+                item.priceConfirmationToken,
+                req.user?.id ?? 0,
+                variantId,
+                variant.price,
+              )) {
+            throw new LoiApiDonHang(
+              409,
+              `Giá Variant “${product.name}” đã thay đổi; vui lòng xác nhận giá mới`,
+            );
+          }
+          if (Number(variant.stock) < item.quantity) {
+            throw new LoiApiDonHang(
+              409,
+              `Variant của sản phẩm “${product.name}” không đủ tồn kho`,
+            );
+          }
+        }
+        variantsById.set(variantId, variant);
+      }
+
+      const requiredVariantStock = new Map();
+      for (const item of requestedItems.filter((candidate) => candidate.itemType === "product" && candidate.variantId != null)) {
+        requiredVariantStock.set(item.variantId, (requiredVariantStock.get(item.variantId) || 0) + item.quantity);
+      }
+      for (const item of requestedItems.filter((candidate) => candidate.itemType === "combo")) {
+        const [[combo]] = await connection.execute(
+          `          SELECT c.id, c.combo_type, c.current_revision_id, c.is_active,
+                  r.revision_no, r.name, r.image, r.pricing_mode, r.fixed_price,
+                  r.discount_value, r.is_published, r.starts_at, r.ends_at,
+                  (r.is_published = 1
+                    AND (r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(3))
+                    AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(3))) AS is_effective
+           FROM combos c INNER JOIN combo_revisions r
+             ON r.id = c.current_revision_id AND r.combo_id = c.id
+           WHERE c.id = ? FOR UPDATE`,
+          [item.comboId],
+        );
+        if (!combo || !combo.is_active ||
+            Number(combo.current_revision_id) !== item.comboRevisionId ||
+            !combo.is_effective) {
+          throw new LoiApiDonHang(409, "Revision Combo đã thay đổi hoặc không còn khả dụng; không tự chuyển revision");
+        }
+        let configuredComponents;
+        if (combo.combo_type === "fixed") {
+          const [rows] = await connection.execute(
+            `SELECT variant_id, quantity_per_bundle FROM combo_items
+             WHERE combo_revision_id = ? ORDER BY variant_id`,
+            [item.comboRevisionId],
+          );
+          configuredComponents = rows.map((row) => ({
+            variantId: Number(row.variant_id),
+            quantityPerBundle: Number(row.quantity_per_bundle),
+          }));
+        } else {
+          const [[rules]] = await connection.execute(
+            `SELECT min_items, max_items, min_distinct_variants, max_distinct_variants
+             FROM combo_rules WHERE combo_revision_id = ?`,
+            [item.comboRevisionId],
+          );
+          const [eligibleRows] = await connection.execute(
+            `SELECT variant_id, min_quantity_per_bundle, max_quantity_per_bundle
+             FROM combo_eligible_variants WHERE combo_revision_id = ?`,
+            [item.comboRevisionId],
+          );
+          const eligible = new Map(eligibleRows.map((row) => [Number(row.variant_id), row]));
+          const totalItems = item.components.reduce((sum, component) => sum + component.quantityPerBundle, 0);
+          if (!rules || totalItems < Number(rules.min_items) ||
+              totalItems > Number(rules.max_items) ||
+              item.components.length < Number(rules.min_distinct_variants) ||
+              item.components.length > Number(rules.max_distinct_variants) ||
+              item.components.some((component) => {
+                const allowed = eligible.get(component.variantId);
+                return !allowed || component.quantityPerBundle < Number(allowed.min_quantity_per_bundle) ||
+                  (allowed.max_quantity_per_bundle != null &&
+                    component.quantityPerBundle > Number(allowed.max_quantity_per_bundle));
+              })) {
+            throw new LoiApiDonHang(400, "Lựa chọn Custom Combo không đáp ứng giới hạn revision hiện hành");
+          }
+          configuredComponents = item.components;
+        }
+        if (combo.combo_type === "fixed" &&
+            (configuredComponents.length !== item.components.length ||
+              configuredComponents.some((expected) => !item.components.some((choice) =>
+                choice.variantId === expected.variantId &&
+                choice.quantityPerBundle === expected.quantityPerBundle)))) {
+          throw new LoiApiDonHang(400, "Thành phần Fixed Combo không khớp revision hiện hành");
+        }
+        const componentTotal = item.components.reduce((sum, component) => {
+          const variant = variantsById.get(component.variantId);
+          if (!variant || Number(variant.product_id) !== comboProductByVariant.get(component.variantId)) {
+            throw new LoiApiDonHang(409, "Variant thành phần Combo không còn hợp lệ");
+          }
+          const product = productsById.get(Number(variant.product_id));
+          if (!product?.active) throw new LoiApiDonHang(409, "Sản phẩm thành phần Combo đã ngừng kinh doanh");
+          const quantityTotal = component.quantityPerBundle * item.bundleQuantity;
+          requiredVariantStock.set(
+            component.variantId,
+            (requiredVariantStock.get(component.variantId) || 0) + quantityTotal,
+          );
+          component.productId = Number(variant.product_id);
+          component.product = product;
+          component.variant = variant;
+          component.quantityTotal = quantityTotal;
+          return sum + doiSangSoTienXu(String(variant.price)) * BigInt(component.quantityPerBundle);
+        }, 0n);
+        if (combo.pricing_mode === "fixed_price") {
+          item.unitPriceCents = doiSangSoTienXu(String(combo.fixed_price));
+        } else if (combo.pricing_mode === "percent_off") {
+          const discountBasis = doiSangSoTienXu(String(combo.discount_value));
+          item.unitPriceCents = componentTotal - (componentTotal * discountBasis / 10000n);
+        } else if (combo.pricing_mode === "fixed_discount") {
+          const discount = doiSangSoTienXu(String(combo.discount_value));
+          item.unitPriceCents = componentTotal > discount ? componentTotal - discount : 0n;
+        } else {
+          item.unitPriceCents = componentTotal;
+        }
+        if (item.unitPriceCents > 999999999999n) {
+          throw new LoiApiDonHang(400, "Giá một bộ Combo vượt giới hạn dữ liệu");
+        }
+        if (item.priceSnapshotCents !== item.unitPriceCents) {
+          throw new LoiApiDonHang(409, "Giá Combo đã thay đổi; hãy xem và xác nhận lại giá trong giỏ");
+        }
+        item.lineTotalCents = item.unitPriceCents * BigInt(item.bundleQuantity);
+        item.comboName = combo.name;
+        item.comboImage = combo.image;
+        item.comboRevisionNo = Number(combo.revision_no);
+        item.comboComponents = await Promise.all(item.components.map(async (component) => ({
+          ...component,
+          options: await layAnhChupTuyChonVariant(connection, component.variantId),
+        })));
+      }
+      for (const [variantId, requiredQuantity] of requiredVariantStock) {
+        const variant = variantsById.get(variantId);
+        if (!variant || Number(variant.stock) < requiredQuantity) {
+          throw new LoiApiDonHang(409, "Tồn kho tổng hợp của Variant thành phần Combo không đủ");
+        }
+      }
+    } else {
+      for (const [productId, product] of productsById) {
+        const requestedQuantity = requestedItems
+          .filter((item) => item.productId === productId)
+          .reduce((sum, item) => sum + item.quantity, 0);
+        if (Number(product.stock) < requestedQuantity) {
+          throw new LoiApiDonHang(
+            409,
+            `Sản phẩm “${product.name}” không đủ tồn kho`,
+          );
+        }
+      }
+    }
+
+    const orderItems = await Promise.all(requestedItems.map(async (item) => {
+      if (item.itemType === "combo") {
+        return {
+          itemType: "combo",
+          comboId: item.comboId,
+          comboRevisionId: item.comboRevisionId,
+          comboName: item.comboName,
+          comboImage: item.comboImage,
+          comboRevisionNo: item.comboRevisionNo,
+          bundleQuantity: item.bundleQuantity,
+          comboComponents: item.comboComponents,
+          quantity: 1,
+          unitPriceCents: item.unitPriceCents,
+          lineTotalCents: item.lineTotalCents,
+        };
+      }
+      const product = productsById.get(item.productId);
+      const variant = item.variantId === null
+        ? null
+        : variantsById.get(item.variantId);
+      const unitPriceCents = doiSangSoTienXu(variant ? variant.price : product.price);
+      const lineTotalCents = unitPriceCents * BigInt(item.quantity);
       return {
-        productId,
+        itemType: "product",
+        productId: item.productId,
+        variantId: variant ? item.variantId : null,
         product,
-        quantity,
+        variant,
+        quantity: item.quantity,
         unitPriceCents,
         lineTotalCents,
+        variantOptions: variant
+          ? await layAnhChupTuyChonVariant(connection, item.variantId)
+          : null,
       };
-    });
+    }));
 
     const subtotalCents = orderItems.reduce(
       (sum, item) => sum + item.lineTotalCents,
@@ -4314,19 +4839,52 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
       throw new LoiApiDonHang(400, "Tổng tiền đơn hàng vượt giới hạn cho phép");
     }
 
+    const variantStockState = new Map(
+      [...variantsById].map(([variantId, variant]) => [variantId, Number(variant.stock)]),
+    );
     for (const item of orderItems) {
-      const [stockResult] = await connection.execute(
-        `UPDATE products
-         SET stock = stock - ?
-         WHERE id = ? AND active = 1 AND stock >= ?`,
-        [item.quantity, item.productId, item.quantity],
-      );
+      if (item.itemType === "combo") {
+        for (const component of item.comboComponents) {
+          const before = variantStockState.get(component.variantId);
+          const [stockResult] = await connection.execute(
+            `UPDATE product_variants
+             SET stock = stock - ?
+             WHERE id = ? AND is_active = 1 AND stock >= ?`,
+            [component.quantityTotal, component.variantId, component.quantityTotal],
+          );
+          if (stockResult.affectedRows !== 1) {
+            throw new LoiApiDonHang(409, `Tồn kho thành phần “${component.product.name}” vừa thay đổi`);
+          }
+          component.stockBefore = before;
+          component.stockAfter = before - component.quantityTotal;
+          variantStockState.set(component.variantId, component.stockAfter);
+        }
+        continue;
+      }
+      const before = item.variantId !== null
+        ? variantStockState.get(item.variantId)
+        : Number(item.product.stock);
+      const [stockResult] = item.variantId !== null
+        ? await connection.execute(
+          `UPDATE product_variants
+           SET stock = stock - ?
+           WHERE id = ? AND is_active = 1 AND stock >= ?`,
+          [item.quantity, item.variantId, item.quantity],
+        )
+        : await connection.execute(
+          `UPDATE products
+           SET stock = stock - ?
+           WHERE id = ? AND active = 1 AND stock >= ?`,
+          [item.quantity, item.productId, item.quantity],
+        );
       if (stockResult.affectedRows !== 1) {
         throw new LoiApiDonHang(
           409,
-          `Tồn kho sản phẩm “${item.product.name}” vừa thay đổi`,
+          `Tồn kho ${item.variant ? "Variant của " : ""}sản phẩm “${item.product.name}” vừa thay đổi`,
         );
       }
+      item.stockBefore = before;
+      if (item.variantId !== null) variantStockState.set(item.variantId, before - item.quantity);
     }
 
     const subtotal = doiTuSoTienXu(subtotalCents);
@@ -4374,33 +4932,167 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
 
     const orderId = orderResult.insertId;
     for (const item of orderItems) {
-      await connection.execute(
-        `INSERT INTO order_items
-          (order_id, product_id, product_name, product_category, product_image,
-           unit_price, quantity, line_total)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          orderId,
-          item.productId,
-          item.product.name,
-          item.product.category,
-          item.product.image || null,
-          doiTuSoTienXu(item.unitPriceCents),
-          item.quantity,
-          doiTuSoTienXu(item.lineTotalCents),
-        ],
-      );
+      if (item.itemType === "combo") {
+        const [itemResult] = await connection.execute(
+          `INSERT INTO order_items
+            (order_id, product_id, product_name, product_category, product_image,
+             unit_price, quantity, line_total, item_type, combo_id,
+             combo_revision_id, combo_name_snapshot, combo_revision_snapshot, bundle_quantity)
+           VALUES (?, NULL, ?, 'Combo', ?, ?, 1, ?, 'combo', ?, ?, ?, ?, ?)`,
+          [
+            orderId,
+            item.comboName,
+            item.comboImage || null,
+            doiTuSoTienXu(item.unitPriceCents),
+            doiTuSoTienXu(item.lineTotalCents),
+            item.comboId,
+            item.comboRevisionId,
+            item.comboName,
+            item.comboRevisionNo,
+            item.bundleQuantity,
+          ],
+        );
+        item.orderItemId = Number(itemResult.insertId);
+        const componentWeights = item.comboComponents.map((component) =>
+          doiSangSoTienXu(String(component.variant.price)) * BigInt(component.quantityTotal),
+        );
+        const totalWeight = componentWeights.reduce((sum, weight) => sum + weight, 0n);
+        const allocated = componentWeights.map((weight, index) =>
+          totalWeight > 0n ? item.lineTotalCents * weight / totalWeight
+            : index === 0 ? item.lineTotalCents : 0n,
+        );
+        let remaining = item.lineTotalCents - allocated.reduce((sum, value) => sum + value, 0n);
+        for (let index = 0; remaining > 0n; index = (index + 1) % allocated.length) {
+          allocated[index] += 1n;
+          remaining -= 1n;
+        }
+        for (const [index, component] of item.comboComponents.entries()) {
+          const allocatedUnit = component.quantityTotal > 0
+            ? allocated[index] / BigInt(component.quantityTotal)
+            : 0n;
+          await connection.execute(
+            `INSERT INTO order_item_components
+             (order_item_id, component_no, product_id, variant_id,
+              product_name_snapshot, product_category_snapshot, product_image_snapshot,
+              variant_sku_snapshot, options_snapshot, quantity_per_bundle, quantity_total,
+              allocated_unit_price, allocated_line_total)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              item.orderItemId,
+              index + 1,
+              component.productId,
+              component.variantId,
+              component.product.name,
+              component.product.category || "",
+              component.variant.image || component.product.image || null,
+              component.variant.sku || null,
+              JSON.stringify(component.options || []),
+              component.quantityPerBundle,
+              component.quantityTotal,
+              doiTuSoTienXu(allocatedUnit),
+              doiTuSoTienXu(allocated[index]),
+            ],
+          );
+        }
+        continue;
+      }
+      if (coCotVariantOrderItem) {
+        const [itemResult] = await connection.execute(
+          `INSERT INTO order_items
+            (order_id, product_id, product_name, product_category, product_image,
+             unit_price, quantity, line_total, item_type, variant_id,
+             variant_sku_snapshot, variant_options_snapshot)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'product', ?, ?, ?)`,
+          [
+            orderId,
+            item.productId,
+            item.product.name,
+            item.product.category,
+            item.product.image || null,
+            doiTuSoTienXu(item.unitPriceCents),
+            item.quantity,
+            doiTuSoTienXu(item.lineTotalCents),
+            item.variantId,
+            item.variant?.sku || null,
+            item.variantOptions ? JSON.stringify(item.variantOptions) : null,
+          ],
+        );
+        item.orderItemId = Number(itemResult.insertId);
+      } else {
+        await connection.execute(
+          `INSERT INTO order_items
+            (order_id, product_id, product_name, product_category, product_image,
+             unit_price, quantity, line_total)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            orderId,
+            item.productId,
+            item.product.name,
+            item.product.category,
+            item.product.image || null,
+            doiTuSoTienXu(item.unitPriceCents),
+            item.quantity,
+            doiTuSoTienXu(item.lineTotalCents),
+          ],
+        );
+      }
     }
 
     if (coBangLichSuTonKho) {
       for (const item of orderItems) {
-        const stockBefore = Number(item.product.stock);
-        await connection.execute(
-          `INSERT INTO inventory_movements
-            (product_id, admin_user_id, movement_type, quantity, stock_before, stock_after, note)
-           VALUES (?, NULL, 'sale', ?, ?, ?, ?)`,
-          [item.productId, item.quantity, stockBefore, stockBefore - item.quantity, `Đơn hàng #${orderId}`],
-        );
+        if (item.itemType === "combo") {
+          for (const [index, component] of item.comboComponents.entries()) {
+            const movementKey = crypto.createHash("sha256")
+              .update(`order:${orderId}:item:${item.orderItemId}:component:${index + 1}:sale`)
+              .digest("hex");
+            await connection.execute(
+              `INSERT INTO inventory_movements
+                (product_id, variant_id, order_item_id, idempotency_key, admin_user_id,
+                 movement_type, quantity, stock_before, stock_after, note)
+               VALUES (?, ?, ?, ?, NULL, 'sale', ?, ?, ?, ?)`,
+              [
+                component.productId,
+                component.variantId,
+                item.orderItemId,
+                movementKey,
+                component.quantityTotal,
+                component.stockBefore,
+                component.stockAfter,
+                `Đơn hàng #${orderId} · Combo ${item.comboName}`,
+              ],
+            );
+          }
+          continue;
+        }
+        const stockBefore = Number(item.stockBefore);
+        if (item.variantId !== null && coCotVariantInventory) {
+          const movementKey = crypto.createHash("sha256")
+            .update(`order:${orderId}:item:${item.orderItemId}:sale`)
+            .digest("hex");
+          await connection.execute(
+            `INSERT INTO inventory_movements
+              (product_id, variant_id, order_item_id, idempotency_key, admin_user_id,
+               movement_type, quantity, stock_before, stock_after, note)
+             VALUES (?, ?, ?, ?, NULL, 'sale', ?, ?, ?, ?)`,
+            [
+              item.productId,
+              item.variantId,
+              item.orderItemId,
+              movementKey,
+              item.quantity,
+              stockBefore,
+              stockBefore - item.quantity,
+              `Đơn hàng #${orderId}`,
+            ],
+          );
+        } else {
+          await connection.execute(
+            `INSERT INTO inventory_movements
+              (product_id, admin_user_id, movement_type, quantity, stock_before, stock_after, note)
+             VALUES (?, NULL, 'sale', ?, ?, ?, ?)`,
+            [item.productId, item.quantity, stockBefore, stockBefore - item.quantity, `Đơn hàng #${orderId}`],
+          );
+        }
       }
     }
 
@@ -4425,6 +5117,12 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
         "DELETE FROM user_cart_items WHERE user_id = ?",
         [req.user.id],
       );
+      if (coBangVariantCart) {
+        await connection.execute(
+          "DELETE FROM cart_items WHERE user_id = ?",
+          [req.user.id],
+        );
+      }
     }
 
     await connection.commit();
@@ -4458,15 +5156,44 @@ app.post("/api/orders", xacThucTokenTuyChon, async (req, res) => {
         payment_status: "unpaid",
         created_at: createdAt,
         updated_at: createdAt,
-        items: orderItems.map((item) => ({
-          product_id: item.productId,
-          product_name: item.product.name,
-          product_category: item.product.category,
-          product_image: item.product.image || null,
-          unit_price: Number(doiTuSoTienXu(item.unitPriceCents)),
-          quantity: item.quantity,
-          line_total: Number(doiTuSoTienXu(item.lineTotalCents)),
-        })),
+        items: orderItems.map((item) => item.itemType === "combo"
+          ? {
+            product_id: null,
+            product_name: item.comboName,
+            product_category: "Combo",
+            product_image: null,
+            item_type: "combo",
+            combo_id: item.comboId,
+            combo_revision_id: item.comboRevisionId,
+            combo_name: item.comboName,
+            combo_revision: item.comboRevisionNo,
+            bundle_quantity: item.bundleQuantity,
+            components: item.comboComponents.map((component) => ({
+              variant_id: component.variantId,
+              product_id: component.productId,
+              product_name: component.product.name,
+              sku: component.variant.sku,
+              options: component.options,
+              quantity_per_bundle: component.quantityPerBundle,
+              quantity_total: component.quantityTotal,
+            })),
+            unit_price: Number(doiTuSoTienXu(item.unitPriceCents)),
+            quantity: 1,
+            line_total: Number(doiTuSoTienXu(item.lineTotalCents)),
+          }
+          : {
+            product_id: item.productId,
+            product_name: item.product.name,
+            product_category: item.product.category,
+            product_image: item.product.image || null,
+            item_type: "product",
+            variant_id: item.variantId,
+            variant_sku: item.variant?.sku || null,
+            variant_options: item.variantOptions,
+            unit_price: Number(doiTuSoTienXu(item.unitPriceCents)),
+            quantity: item.quantity,
+            line_total: Number(doiTuSoTienXu(item.lineTotalCents)),
+          }),
       },
     });
   } catch (error) {
@@ -4902,31 +5629,152 @@ app.patch(
       }
       if (currentOrder.status !== status) {
         if (status === "cancelled") {
-          const [items] = await connection.execute(
-            "SELECT product_id, quantity FROM order_items WHERE order_id = ? AND product_id IS NOT NULL ORDER BY product_id ASC",
-            [orderId],
-          );
-          for (const item of items) {
-            const [[product]] = await connection.execute(
-              "SELECT stock FROM products WHERE id = ? FOR UPDATE", [item.product_id],
-            );
-            if (!product) continue;
-            const before = Number(product.stock);
-            const quantity = Number(item.quantity);
-            const after = before + quantity;
-            if (!Number.isSafeInteger(after) || after > 4294967295) {
-              throw new LoiApiDonHang(409, "Không thể hoàn kho vì tồn kho vượt giới hạn dữ liệu");
+        const itemColumns = coCotVariantOrderItem
+          ? "id, product_id, variant_id, item_type, quantity"
+          : "id, product_id, quantity";
+        const itemOrder = coCotVariantOrderItem
+          ? "product_id, variant_id, id"
+          : "product_id, id";
+        const [items] = await connection.execute(
+          `SELECT ${itemColumns}
+           FROM order_items
+           WHERE order_id = ?
+           ORDER BY ${itemOrder}`,
+          [orderId],
+        );
+        const restoreTargets = [];
+        for (const item of items) {
+          if (item.item_type === "combo") {
+            if (!coCotVariantInventory || !coBangOrderItemComponents) {
+              throw new LoiApiDonHang(503, "Không thể hoàn kho Combo trước khi kích hoạt inventory Variant");
             }
-            await connection.execute("UPDATE products SET stock = ? WHERE id = ?", [after, item.product_id]);
-            if (coBangLichSuTonKho) {
+            const [components] = await connection.execute(
+              `SELECT component_no, product_id, variant_id, quantity_total
+               FROM order_item_components
+               WHERE order_item_id = ?
+               ORDER BY variant_id, component_no`,
+              [item.id],
+            );
+            if (!components.length) {
+              throw new LoiApiDonHang(409, "Đơn hàng Combo thiếu snapshot thành phần nên không thể hoàn kho an toàn");
+            }
+            for (const component of components) {
+              if (component.variant_id == null || component.product_id == null) {
+                throw new LoiApiDonHang(409, "Snapshot thành phần Combo không đủ thông tin Variant để hoàn kho");
+              }
+              restoreTargets.push({
+                type: "variant",
+                itemId: Number(item.id),
+                componentNo: Number(component.component_no),
+                productId: Number(component.product_id),
+                variantId: Number(component.variant_id),
+                quantity: Number(component.quantity_total),
+              });
+            }
+            continue;
+          }
+          restoreTargets.push({
+            type: item.variant_id != null && coCotVariantInventory ? "variant" : "product",
+            itemId: Number(item.id),
+            componentNo: null,
+            productId: item.product_id == null ? null : Number(item.product_id),
+            variantId: item.variant_id == null ? null : Number(item.variant_id),
+            quantity: Number(item.quantity),
+          });
+        }
+
+        const productIdsToLock = [...new Set(
+          restoreTargets
+            .filter((target) => target.type === "product" && target.productId !== null)
+            .map((target) => target.productId),
+        )].sort((a, b) => a - b);
+        const productsForRestore = new Map();
+        for (const productId of productIdsToLock) {
+          const [[product]] = await connection.execute(
+            "SELECT stock FROM products WHERE id = ? FOR UPDATE",
+            [productId],
+          );
+          if (product) productsForRestore.set(productId, product);
+        }
+        const variantIdsToLock = [...new Set(
+          restoreTargets
+            .filter((target) => target.type === "variant")
+            .map((target) => target.variantId),
+        )].sort((a, b) => a - b);
+        const variantsForRestore = new Map();
+        for (const variantId of variantIdsToLock) {
+          const [[variant]] = await connection.execute(
+            "SELECT product_id, stock FROM product_variants WHERE id = ? FOR UPDATE",
+            [variantId],
+          );
+          if (!variant) {
+            throw new LoiApiDonHang(409, "Không tìm thấy Variant cần hoàn kho");
+          }
+          variantsForRestore.set(variantId, variant);
+        }
+
+        for (const target of restoreTargets) {
+          if (!Number.isSafeInteger(target.quantity) || target.quantity < 1) {
+            throw new LoiApiDonHang(409, "Số lượng hoàn kho trong đơn hàng không hợp lệ");
+          }
+          const currentStock = target.type === "variant"
+            ? variantsForRestore.get(target.variantId)
+            : productsForRestore.get(target.productId);
+          if (!currentStock) continue;
+          if (target.type === "variant" &&
+              Number(currentStock.product_id) !== target.productId) {
+            throw new LoiApiDonHang(409, "Variant trong snapshot không khớp sản phẩm, không thể hoàn kho");
+          }
+          const before = Number(currentStock.stock);
+          const after = before + target.quantity;
+          if (!Number.isSafeInteger(after) || after > 4294967295) {
+            throw new LoiApiDonHang(409, "Không thể hoàn kho vì tồn kho vượt giới hạn dữ liệu");
+          }
+          if (target.type === "variant") {
+            await connection.execute(
+              "UPDATE product_variants SET stock = ? WHERE id = ?",
+              [after, target.variantId],
+            );
+            currentStock.stock = after;
+          } else {
+            await connection.execute(
+              "UPDATE products SET stock = ? WHERE id = ?",
+              [after, target.productId],
+            );
+            currentStock.stock = after;
+          }
+          if (coBangLichSuTonKho) {
+            if (target.type === "variant" && coCotVariantInventory) {
+              const movementKey = crypto.createHash("sha256")
+                .update(`cancel:${orderId}:item:${target.itemId}:component:${target.componentNo ?? 0}`)
+                .digest("hex");
+              await connection.execute(
+                `INSERT INTO inventory_movements
+                  (product_id, variant_id, order_item_id, idempotency_key, admin_user_id,
+                   movement_type, quantity, stock_before, stock_after, note)
+                 VALUES (?, ?, ?, ?, ?, 'inbound', ?, ?, ?, ?)`,
+                [
+                  target.productId,
+                  target.variantId,
+                  target.itemId,
+                  movementKey,
+                  req.user.id,
+                  target.quantity,
+                  before,
+                  after,
+                  `Hoàn kho khi hủy đơn #${orderId}`,
+                ],
+              );
+            } else {
               await connection.execute(
                 `INSERT INTO inventory_movements
                   (product_id, admin_user_id, movement_type, quantity, stock_before, stock_after, note)
                  VALUES (?, ?, 'inbound', ?, ?, ?, ?)`,
-                [item.product_id, req.user.id, quantity, before, after, `Hoàn kho khi hủy đơn #${orderId}`],
+                [target.productId, req.user.id, target.quantity, before, after, `Hoàn kho khi hủy đơn #${orderId}`],
               );
             }
           }
+        }
           if (coCotTrangThaiLuotVoucher) {
             const [[redemption]] = await connection.execute(
               "SELECT voucher_id FROM voucher_redemptions WHERE order_id = ? AND usage_status = 'reserved' FOR UPDATE",
@@ -5020,6 +5868,19 @@ app.get(
         conditions.push("(full_name LIKE ? OR email LIKE ? OR phone LIKE ?)");
         values.push(likeSearch, likeSearch, likeSearch);
       }
+      const status = req.query.status === undefined ? "all" : req.query.status;
+      if (!["all", "active", "inactive"].includes(status)) {
+        throw new LoiApiDonHang(400, "Trạng thái tài khoản không hợp lệ");
+      }
+      if (status !== "all" && !coCotTrangThaiNguoiDung) {
+        throw new LoiApiDonHang(503, "Database chưa hỗ trợ lọc trạng thái tài khoản");
+      }
+      if (status === "active") {
+        conditions.push("is_active = TRUE");
+      }
+      if (status === "inactive") {
+        conditions.push("is_active = FALSE");
+      }
 
       const where = ` WHERE ${conditions.join(" AND ")}`;
       const [countRows] = await pool.execute(
@@ -5031,8 +5892,9 @@ app.get(
         throw new LoiApiDonHang(400, "Số trang quá lớn");
       }
 
+      const statusColumn = coCotTrangThaiNguoiDung ? ", is_active" : "";
       const [customers] = await pool.execute(
-        `SELECT id, full_name, email, phone, avatar_url, role, created_at
+        `SELECT id, full_name, email, phone, avatar_url, role, created_at${statusColumn}
          FROM users${where}
          ORDER BY created_at DESC, id DESC
          LIMIT ? OFFSET ?`,
@@ -5051,6 +5913,9 @@ app.get(
           phone: customer.phone,
           avatar_url: customer.avatar_url || null,
           role: customer.role,
+          account_status: coCotTrangThaiNguoiDung
+            ? (customer.is_active ? "Đang hoạt động" : "Không hoạt động")
+            : null,
           created_at: customer.created_at,
         })),
       });
@@ -5076,8 +5941,9 @@ app.get(
   async (req, res) => {
     try {
       const customerId = docSoNguyenDuong(req.params.id, "Mã khách hàng");
+      const statusColumn = coCotTrangThaiNguoiDung ? ", is_active" : "";
       const [customers] = await pool.execute(
-        `SELECT id, full_name, email, phone, avatar_url, role, created_at
+        `SELECT id, full_name, email, phone, address, avatar_url, role, created_at${statusColumn}
          FROM users
          WHERE id = ? AND role = ?
          LIMIT 1`,
@@ -5105,9 +5971,20 @@ app.get(
       );
       const [recentOrders] = await pool.execute(
         `SELECT id, status, total_amount, created_at FROM orders
-         WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 50`,
+         WHERE customer_id = ? ORDER BY created_at DESC, id DESC`,
         [customerId],
       );
+      const [customerReviews] = coCotDanhGiaTaiKhoan
+        ? await pool.execute(
+          `SELECT r.id, r.product_id, r.customer_name, r.customer_id, r.rating,
+                  r.comment, r.media, r.is_visible, r.created_at, p.name AS product_name
+           FROM product_reviews r
+           INNER JOIN products p ON p.id = r.product_id
+           WHERE r.customer_id = ?
+           ORDER BY r.created_at DESC, r.id DESC`,
+          [customerId],
+        )
+        : [[]];
       const customer = customers[0];
       return res.json({
         success: true,
@@ -5116,8 +5993,12 @@ app.get(
           full_name: customer.full_name,
           email: customer.email,
           phone: customer.phone,
+          address: customer.address,
           avatar_url: customer.avatar_url || null,
           role: customer.role,
+          account_status: coCotTrangThaiNguoiDung
+            ? (customer.is_active ? "Đang hoạt động" : "Không hoạt động")
+            : null,
           created_at: customer.created_at,
           order_summary: {
             order_count: Number(orderSummary.order_count || 0),
@@ -5128,6 +6009,8 @@ app.get(
             id: String(order.id), status: order.status,
             total_amount: Number(order.total_amount), created_at: order.created_at,
           })),
+          reviews_available: coCotDanhGiaTaiKhoan,
+          reviews: customerReviews.map(chuanHoaDanhGia),
           addresses: addresses.map((address) => ({
             id: Number(address.id),
             recipient_name: address.recipient_name,
@@ -5303,6 +6186,36 @@ app.get("/api/products", async (req, res) => {
     );
 
     const products = rows.map(chuanHoaSanPham);
+    if (coBangVariant && products.length) {
+      const productIds = products.map((product) => Number(product.id ?? product._id));
+      const [variantStats] = await pool.execute(
+        `SELECT product_id, MIN(price) AS starting_price, COUNT(*) AS variant_count,
+                SUM(stock > 0) AS available_variant_count,
+                MAX(CASE WHEN is_default = 1 THEN id END) AS default_variant_id,
+                MAX(CASE WHEN is_default = 1 THEN stock END) AS default_variant_stock
+         FROM product_variants
+         WHERE is_active = 1 AND product_id IN (${productIds.map(() => "?").join(",")})
+         GROUP BY product_id`,
+        productIds,
+      );
+      const statsByProduct = new Map(variantStats.map((row) => [Number(row.product_id), row]));
+      for (const product of products) {
+        const stats = statsByProduct.get(Number(product.id ?? product._id));
+        if (stats) {
+          product.starting_price = Number(stats.starting_price);
+          product.variant_count = Number(stats.variant_count);
+          product.available_variant_count = Number(stats.available_variant_count);
+          product.default_variant_id = stats.default_variant_id == null ? null : Number(stats.default_variant_id);
+          product.default_variant_stock = stats.default_variant_stock == null ? 0 : Number(stats.default_variant_stock);
+        } else {
+          product.starting_price = Number(product.price);
+          product.variant_count = 0;
+          product.available_variant_count = 0;
+          product.default_variant_id = null;
+          product.default_variant_stock = 0;
+        }
+      }
+    }
 
     res.json({
       success: true,
@@ -5407,6 +6320,7 @@ app.get("/api/products/best-sellers", async (req, res) => {
 });
 
 // Lấy đánh giá và thống kê đánh giá
+// Nhóm API đánh giá: công khai đọc đánh giá đã duyệt; tài khoản mua hàng mới được gửi/sửa/xóa.
 app.get("/api/products/:id/reviews", xacThucTokenTuyChon, async (req, res) => {
   try {
     const productId = Number(req.params.id);
@@ -5760,7 +6674,92 @@ app.delete("/api/products/:id/reviews/:reviewId", xacThucToken, async (req, res)
   }
 });
 
-// Danh sách đánh giá chờ kiểm duyệt, chỉ Admin được xem.
+// Thống kê trạng thái thực có trong schema; chưa có trạng thái chờ duyệt riêng.
+app.get(
+  "/api/admin/reviews/summary",
+  xacThucToken,
+  yeuCauQuyenNhanVien,
+  async (_req, res) => {
+    if (!coCotDanhGiaTaiKhoan) {
+      return res.status(503).json({ success: false, message: "Chức năng kiểm duyệt đánh giá chưa được kích hoạt trong cơ sở dữ liệu" });
+    }
+    try {
+      const [[summary]] = await pool.execute(
+        `SELECT COUNT(*) AS total_reviews,
+          COALESCE(SUM(CASE WHEN is_visible = TRUE THEN 1 ELSE 0 END), 0) AS visible_reviews,
+          COALESCE(SUM(CASE WHEN is_visible = FALSE THEN 1 ELSE 0 END), 0) AS hidden_reviews,
+          ROUND(AVG(CASE WHEN is_visible = TRUE THEN rating END), 2) AS average_rating
+         FROM product_reviews`,
+      );
+      return res.json({
+        success: true,
+        data: {
+          total_reviews: Number(summary.total_reviews || 0),
+          pending_reviews: null,
+          pending_status_supported: false,
+          visible_reviews: Number(summary.visible_reviews || 0),
+          hidden_reviews: Number(summary.hidden_reviews || 0),
+          average_rating: summary.average_rating == null ? null : Number(summary.average_rating),
+          average_rating_includes: "visible",
+        },
+      });
+    } catch (error) {
+      console.error("Lỗi lấy tổng quan đánh giá quản trị:", error.code || "UNKNOWN");
+      return res.status(500).json({ success: false, message: "Không thể tải tổng quan đánh giá" });
+    }
+  },
+);
+
+// Thống kê sản phẩm chỉ tính đánh giá đang hiển thị; đánh giá ẩn được tách riêng.
+app.get(
+  "/api/admin/reviews/products",
+  xacThucToken,
+  yeuCauQuyenNhanVien,
+  async (_req, res) => {
+    if (!coCotDanhGiaTaiKhoan) {
+      return res.status(503).json({ success: false, message: "Chức năng kiểm duyệt đánh giá chưa được kích hoạt trong cơ sở dữ liệu" });
+    }
+    try {
+      const [rows] = await pool.execute(
+        `SELECT p.id AS product_id, p.name AS product_name,
+          COALESCE(SUM(CASE WHEN r.is_visible = TRUE THEN 1 ELSE 0 END), 0) AS total_reviews,
+          COALESCE(SUM(CASE WHEN r.is_visible = FALSE THEN 1 ELSE 0 END), 0) AS hidden_reviews,
+          COALESCE(SUM(CASE WHEN r.is_visible = TRUE AND r.rating = 5 THEN 1 ELSE 0 END), 0) AS rating_5,
+          COALESCE(SUM(CASE WHEN r.is_visible = TRUE AND r.rating = 4 THEN 1 ELSE 0 END), 0) AS rating_4,
+          COALESCE(SUM(CASE WHEN r.is_visible = TRUE AND r.rating = 3 THEN 1 ELSE 0 END), 0) AS rating_3,
+          COALESCE(SUM(CASE WHEN r.is_visible = TRUE AND r.rating = 2 THEN 1 ELSE 0 END), 0) AS rating_2,
+          COALESCE(SUM(CASE WHEN r.is_visible = TRUE AND r.rating = 1 THEN 1 ELSE 0 END), 0) AS rating_1,
+          ROUND(AVG(CASE WHEN r.is_visible = TRUE THEN r.rating END), 2) AS average_rating
+         FROM products p
+         LEFT JOIN product_reviews r ON r.product_id = p.id
+         GROUP BY p.id, p.name
+         ORDER BY p.name ASC, p.id ASC`,
+      );
+      return res.json({
+        success: true,
+        count: rows.length,
+        statistics_include: "visible",
+        data: rows.map((row) => ({
+          product_id: Number(row.product_id),
+          product_name: row.product_name,
+          total_reviews: Number(row.total_reviews || 0),
+          hidden_reviews: Number(row.hidden_reviews || 0),
+          rating_5: Number(row.rating_5 || 0),
+          rating_4: Number(row.rating_4 || 0),
+          rating_3: Number(row.rating_3 || 0),
+          rating_2: Number(row.rating_2 || 0),
+          rating_1: Number(row.rating_1 || 0),
+          average_rating: row.average_rating == null ? null : Number(row.average_rating),
+        })),
+      });
+    } catch (error) {
+      console.error("Lỗi lấy thống kê đánh giá theo sản phẩm:", error.code || "UNKNOWN");
+      return res.status(500).json({ success: false, message: "Không thể tải thống kê đánh giá sản phẩm" });
+    }
+  },
+);
+
+// Danh sách đánh giá có bộ lọc và phân trang ở Backend.
 app.get(
   "/api/admin/reviews",
   xacThucToken,
@@ -5770,17 +6769,133 @@ app.get(
       return res.status(503).json({ success: false, message: "Chức năng kiểm duyệt đánh giá chưa được kích hoạt trong cơ sở dữ liệu" });
     }
     try {
-      const [rows] = await pool.execute(
-        `SELECT r.*, p.name AS product_name
+      const page = req.query.page === undefined ? 1 : docSoNguyenDuong(req.query.page, "Số trang");
+      const limit = req.query.limit === undefined ? 20 : docSoNguyenDuong(req.query.limit, "Số lượng mỗi trang");
+      if (limit > 50) throw new LoiApiDonHang(400, "Số đánh giá mỗi trang tối đa là 50");
+      const conditions = [];
+      const values = [];
+      const search = req.query.q === undefined ? "" : req.query.q;
+      if (typeof search !== "string" || search.trim().length > 100) {
+        throw new LoiApiDonHang(400, "Từ khóa tìm kiếm không hợp lệ");
+      }
+      if (search.trim()) {
+        const likeSearch = `%${search.trim().replace(/[\\%_]/g, "\\$&")}%`;
+        conditions.push("(r.customer_name LIKE ? OR p.name LIKE ? OR r.comment LIKE ?)");
+        values.push(likeSearch, likeSearch, likeSearch);
+      }
+
+      const productId = req.query.product_id;
+      if (productId !== undefined && productId !== "") {
+        conditions.push("r.product_id = ?");
+        values.push(docSoNguyenDuong(productId, "Mã sản phẩm"));
+      }
+      const rating = req.query.rating;
+      if (rating !== undefined && rating !== "" && rating !== "all") {
+        if (!/^[1-5]$/.test(String(rating))) throw new LoiApiDonHang(400, "Số sao phải từ 1 đến 5");
+        conditions.push("r.rating = ?");
+        values.push(Number(rating));
+      }
+      const status = req.query.status === undefined ? "all" : req.query.status;
+      if (!["all", "visible", "hidden"].includes(status)) {
+        throw new LoiApiDonHang(400, "Trạng thái đánh giá không hợp lệ");
+      }
+      if (status === "visible") conditions.push("r.is_visible = TRUE");
+      if (status === "hidden") conditions.push("r.is_visible = FALSE");
+
+      const reviewId = req.query.review_id;
+      if (reviewId !== undefined && reviewId !== "") {
+        conditions.push("r.id = ?");
+        values.push(docSoNguyenDuong(reviewId, "Mã đánh giá"));
+      }
+      const fromDate = req.query.from;
+      const toDate = req.query.to;
+      for (const [field, value] of [["Ngày bắt đầu", fromDate], ["Ngày kết thúc", toDate]]) {
+        if (value !== undefined) {
+          const parsedDate = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+            ? new Date(`${value}T00:00:00.000Z`)
+            : null;
+          if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== value) {
+            throw new LoiApiDonHang(400, `${field} không hợp lệ`);
+          }
+        }
+      }
+      if (fromDate && toDate && fromDate > toDate) {
+        throw new LoiApiDonHang(400, "Ngày bắt đầu không thể sau ngày kết thúc");
+      }
+      if (fromDate) {
+        conditions.push("r.created_at >= ?");
+        values.push(`${fromDate} 00:00:00`);
+      }
+      if (toDate) {
+        conditions.push("r.created_at < DATE_ADD(?, INTERVAL 1 DAY)");
+        values.push(`${toDate} 00:00:00`);
+      }
+
+      const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+      const [[countRow]] = await pool.execute(
+        `SELECT COUNT(*) AS total
          FROM product_reviews r
          INNER JOIN products p ON p.id = r.product_id
-         ORDER BY r.is_visible ASC, r.created_at DESC, r.id DESC
-         LIMIT 200`,
+         ${where}`,
+        values,
       );
-      return res.json({ success: true, count: rows.length, data: rows.map(chuanHoaDanhGia) });
+      const offset = (page - 1) * limit;
+      if (!Number.isSafeInteger(offset)) throw new LoiApiDonHang(400, "Số trang quá lớn");
+      const [rows] = await pool.execute(
+        `SELECT r.id, r.product_id, r.customer_name, r.customer_id, r.rating,
+          r.comment, r.media, r.is_visible, r.created_at, p.name AS product_name
+         FROM product_reviews r
+         INNER JOIN products p ON p.id = r.product_id
+         ${where}
+         ORDER BY r.created_at DESC, r.id DESC
+         LIMIT ? OFFSET ?`,
+        [...values, limit, offset],
+      );
+      return res.json({
+        success: true,
+        count: Number(countRow.total),
+        page,
+        limit,
+        data: rows.map(chuanHoaDanhGia),
+      });
     } catch (error) {
+      if (error instanceof LoiApiDonHang) {
+        return res.status(error.status).json({ success: false, message: error.message });
+      }
       console.error("Lỗi lấy đánh giá quản trị:", error.code || "UNKNOWN");
       return res.status(500).json({ success: false, message: "Không thể tải danh sách đánh giá" });
+    }
+  },
+);
+
+app.get(
+  "/api/admin/reviews/:id",
+  xacThucToken,
+  yeuCauQuyenNhanVien,
+  async (req, res) => {
+    if (!coCotDanhGiaTaiKhoan) {
+      return res.status(503).json({ success: false, message: "Chức năng kiểm duyệt đánh giá chưa được kích hoạt trong cơ sở dữ liệu" });
+    }
+    try {
+      const id = docSoNguyenDuong(req.params.id, "Mã đánh giá");
+      const [[row]] = await pool.execute(
+        `SELECT r.id, r.product_id, r.customer_name, r.customer_id, r.rating,
+          r.comment, r.media, r.is_visible, r.created_at, p.name AS product_name,
+          u.email AS customer_email, u.phone AS customer_phone
+         FROM product_reviews r
+         INNER JOIN products p ON p.id = r.product_id
+         LEFT JOIN users u ON u.id = r.customer_id
+         WHERE r.id = ? LIMIT 1`,
+        [id],
+      );
+      if (!row) return res.status(404).json({ success: false, message: "Không tìm thấy đánh giá" });
+      return res.json({ success: true, data: chuanHoaDanhGia(row) });
+    } catch (error) {
+      if (error instanceof LoiApiDonHang) {
+        return res.status(error.status).json({ success: false, message: error.message });
+      }
+      console.error("Lỗi lấy chi tiết đánh giá quản trị:", error.code || "UNKNOWN");
+      return res.status(500).json({ success: false, message: "Không thể tải chi tiết đánh giá" });
     }
   },
 );
@@ -5847,6 +6962,8 @@ app.post(
   xuLyUploadAnhSanPham,
   async (req, res) => {
     let productCreated = false;
+    let connection;
+    let transactionStarted = false;
     try {
       const errors = kiemTraDuLieuSanPham(req.body);
 
@@ -5863,7 +6980,7 @@ app.post(
         });
       }
 
-      if (coBangLichSuTonKho && Number(req.body.stock || 0) !== 0) {
+      if ((coBangLichSuTonKho || coBangVariant) && Number(req.body.stock || 0) !== 0) {
         await xoaTepAnhSanPham(req.file);
         return res.status(400).json({ success: false, message: "Tồn kho ban đầu phải được ghi nhận qua chức năng quản lý tồn kho" });
       }
@@ -5895,22 +7012,61 @@ app.post(
         productValues.push(details === null ? null : JSON.stringify(details));
       }
       const placeholders = productColumns.map(() => "?").join(", ");
-      const [result] = await pool.execute(
+      let defaultVariantId = null;
+      if (coBangVariant) {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        transactionStarted = true;
+      }
+      const executor = connection || pool;
+      const [result] = await executor.execute(
         `INSERT INTO products (${productColumns.map((column) => `\`${column}\``).join(", ")}) VALUES (${placeholders})`,
         productValues,
       );
-      productCreated = result.affectedRows > 0;
+      if (coBangVariant) {
+        const emptyOptionsHash = crypto.createHash("sha256")
+          .update("variant-options:v1|", "utf8")
+          .digest();
+        const [variantResult] = await connection.execute(
+          `INSERT INTO product_variants
+           (product_id, sku, price, stock, image, combination_hash, is_default, is_active)
+           VALUES (?, ?, ?, 0, ?, ?, 1, 1)`,
+          [
+            result.insertId,
+            `LEGACY-${result.insertId}`,
+            product.price,
+            product.image || null,
+            emptyOptionsHash,
+          ],
+        );
+        defaultVariantId = Number(variantResult.insertId);
+      }
 
-      const [rows] = await pool.execute("SELECT * FROM products WHERE id = ?", [
+      const [rows] = await executor.execute("SELECT * FROM products WHERE id = ?", [
         result.insertId,
       ]);
+      if (transactionStarted) {
+        await connection.commit();
+        transactionStarted = false;
+      }
+      productCreated = result.affectedRows > 0;
 
       res.status(201).json({
         success: true,
         message: "Thêm sản phẩm thành công",
-        data: chuanHoaSanPham(rows[0]),
+        data: {
+          ...chuanHoaSanPham(rows[0]),
+          ...(coBangVariant
+            ? {
+              variant_count: 1,
+              starting_price: Number(product.price),
+              default_variant_id: defaultVariantId,
+            }
+            : {}),
+        },
       });
     } catch (error) {
+      if (transactionStarted) await connection?.rollback().catch(() => {});
       if (req.file && !productCreated) {
         await xoaAnhSanPhamNeuKhongDuocThamChieu(`/uploads/products/${req.file.filename}`);
       }
@@ -5920,6 +7076,8 @@ app.post(
         success: false,
         message: "Không thể thêm sản phẩm",
       });
+    } finally {
+      connection?.release();
     }
   },
 );
@@ -5958,9 +7116,17 @@ app.put(
         });
       }
 
-      if (coBangLichSuTonKho && req.body.stock !== undefined) {
+      if ((coBangLichSuTonKho || coBangVariant) && req.body.stock !== undefined) {
         await xoaTepAnhSanPham(req.file);
         return res.status(400).json({ success: false, message: "Hãy dùng chức năng quản lý tồn kho để ghi nhận mọi biến động số lượng" });
+      }
+      if (coBangVariant && req.body.price !== undefined) {
+        await xoaTepAnhSanPham(req.file);
+        return res.status(409).json({
+          success: false,
+          code: "VARIANT_PRICE_REQUIRED",
+          message: "Giá sản phẩm được quản lý qua phiên bản; hãy dùng Quản lý phiên bản.",
+        });
       }
 
       if (coBangDanhMuc && req.body.category !== undefined) {
@@ -6172,6 +7338,29 @@ async function khoiDongMayChu() {
       const [tableRows] = await boKetNoiGoc.query("SHOW TABLES");
       const tableNames = tableRows.map((row) => Object.values(row)[0]);
       coSoDuLieuDungTenViet = tableNames.includes("san_pham") && !tableNames.includes("products");
+      coBangVariant = tableNames.includes("product_variants");
+      coBangVariantCart = tableNames.includes("cart_items") && tableNames.includes("cart_item_components");
+      coBangOrderItemComponents = tableNames.includes("order_item_components");
+      if (!coSoDuLieuDungTenViet && tableNames.includes("order_items")) {
+        const [orderItemColumns] = await boKetNoiGoc.query("SHOW COLUMNS FROM order_items");
+        coCotVariantOrderItem = [
+          "variant_id",
+          "variant_sku_snapshot",
+          "variant_options_snapshot",
+          "item_type",
+          "combo_id",
+          "combo_revision_id",
+          "combo_name_snapshot",
+          "combo_revision_snapshot",
+          "bundle_quantity",
+        ]
+          .every((name) => orderItemColumns.some((column) => column.Field === name));
+      }
+      if (!coSoDuLieuDungTenViet && tableNames.includes("inventory_movements")) {
+        const [movementColumns] = await boKetNoiGoc.query("SHOW COLUMNS FROM inventory_movements");
+        coCotVariantInventory = ["variant_id", "order_item_id", "idempotency_key"]
+          .every((name) => movementColumns.some((column) => column.Field === name));
+      }
       const userTableName = tableNames.includes("users") ? "users" : tableNames.includes("nguoi_dung") ? "nguoi_dung" : "";
       if (userTableName) {
         const [userColumns] = await boKetNoiGoc.query(`SHOW COLUMNS FROM \`${userTableName}\``);

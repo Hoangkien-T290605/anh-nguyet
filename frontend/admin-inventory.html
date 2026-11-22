@@ -1,3 +1,4 @@
+<!-- Quản trị tồn kho: tổng tồn sản phẩm và điều chỉnh nhập/xuất theo từng Variant. -->
 <!doctype html>
 <html lang="vi">
   <head>
@@ -17,12 +18,12 @@
           <section class="admin-page-heading"><span>QUẢN LÝ HÀNG HÓA</span><h1>Quản lý tồn kho</h1><p>Kiểm tra số lượng hiện tại, ghi nhận nhập/xuất kho và xem lịch sử biến động. Mốc “sắp hết” hiện hiển thị ở mức 5 sản phẩm.</p></section>
           <section class="admin-products-panel">
             <div class="admin-operations-toolbar">
-              <label>Tìm sản phẩm<input data-inventory-search type="search" placeholder="Tên hoặc mã sản phẩm" /></label>
+              <label>Tìm sản phẩm<input data-inventory-search type="search" placeholder="Tên sản phẩm" /></label>
               <label>Danh mục<select data-inventory-category><option value="">Tất cả danh mục</option></select></label>
               <label>Tình trạng<select data-inventory-status><option value="all">Tất cả</option><option value="available">Còn hàng</option><option value="low">Sắp hết (1–5)</option><option value="out">Hết hàng</option></select></label>
             </div>
             <p class="admin-products-message" data-inventory-message role="status" aria-live="polite">Đang tải tồn kho...</p>
-            <div class="admin-products-table-wrap" data-inventory-table-wrap hidden><table class="admin-products-table"><thead><tr><th>Mã</th><th>Sản phẩm</th><th>Danh mục</th><th>Tồn hiện tại</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody data-inventory-rows></tbody></table></div>
+            <div class="admin-products-table-wrap" data-inventory-table-wrap hidden><table class="admin-products-table"><thead><tr><th>Sản phẩm</th><th>Danh mục</th><th>Tồn hiện tại</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody data-inventory-rows></tbody></table></div>
             <nav class="admin-products-pagination" data-inventory-pagination aria-label="Phân trang tồn kho" hidden></nav>
           </section>
         </main>

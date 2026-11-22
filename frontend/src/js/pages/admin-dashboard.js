@@ -1,3 +1,4 @@
+// Trang tổng quan Admin: thống kê kinh doanh, tồn kho và đơn hàng gần đây.
 import { apiRequest, getProductImageUrl } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 
@@ -10,7 +11,7 @@ const STATUS_LABELS = {
   completed: "Hoàn thành",
   cancelled: "Đã hủy",
 };
-const STATUS_COLORS = ["#9a74c4", "#7041a6", "#b58a42", "#5386b6", "#43865a", "#bd5966"];
+const STATUS_COLORS = ["#9a74c4", "#7041a6", "#8b63b3", "#5386b6", "#43865a", "#bd5966"];
 
 function readSession() {
   try {
@@ -241,7 +242,7 @@ export function mountAdminDashboard() {
         headers: { Authorization: `Bearer ${session.token}` },
       });
       if (!result || result.success !== true || !result.stats || !Array.isArray(result.series)) {
-        throw new Error("Máy chủ trả về dữ liệu thống kê không hợp lệ.");
+        throw new Error("Không thể tải dữ liệu thống kê.");
       }
       dashboardData = result;
     } catch (error) {

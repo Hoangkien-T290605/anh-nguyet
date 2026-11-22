@@ -1,3 +1,4 @@
+// Trang tài khoản nhân viên: hồ sơ, ảnh đại diện và đổi mật khẩu.
 import { apiRequest, getAvatarUrl } from "../services/api.js";
 
 const AUTH_KEY = "anh-nguyet-auth";

@@ -1,3 +1,4 @@
+// Trang quản lý danh mục: lọc, tạo, sửa và xóa danh mục.
 import { apiRequest } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 
@@ -35,7 +36,7 @@ export async function mountAdminCategories() {
       managementEnabled = result.management_enabled === true;
       document.querySelector("[data-category-add]").hidden = !managementEnabled;
       render();
-      show(!managementEnabled ? "Danh sách được tổng hợp từ sản phẩm. Cần áp dụng migration danh mục trước khi thêm, sửa hoặc xóa." : categories.length ? `Đang hiển thị ${categories.length} / ${Number(result.pagination?.total || categories.length)} danh mục.` : "Không có danh mục phù hợp.");
+      show(!managementEnabled ? "Danh sách danh mục đang ở chế độ chỉ xem." : categories.length ? `Đang hiển thị ${categories.length} / ${Number(result.pagination?.total || categories.length)} danh mục.` : "Không có danh mục phù hợp.");
     } catch (error) {
       categories = []; render(); show(error.message || "Không thể tải danh mục.", true);
       if (error.status === 401) window.location.replace("admin-login.html?session=expired&returnTo=admin-categories.html");
@@ -55,7 +56,7 @@ export async function mountAdminCategories() {
     const remove = event.target.closest("[data-category-delete]");
     if (!remove || loading) return;
     const item = categories.find((category) => String(category.id) === remove.dataset.categoryDelete);
-    if (!item || !window.confirm(`Xóa danh mục “${item.name}”? Backend sẽ từ chối nếu còn sản phẩm thuộc danh mục này.`)) return;
+    if (!item || !window.confirm(`Xóa danh mục “${item.name}”? Danh mục đang có sản phẩm sẽ không thể xóa.`)) return;
     loading = true;
     try { const result = await apiRequest(`/admin/categories/${encodeURIComponent(item.id)}`, { method: "DELETE", headers }); loading = false; show(result.message || "Đã xóa danh mục."); await load(); }
     catch (error) { show(error.message || "Không thể xóa danh mục.", true); }

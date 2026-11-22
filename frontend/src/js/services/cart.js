@@ -1,4 +1,4 @@
-// Quản lý giỏ hàng khách và giỏ hàng tài khoản, kèm đồng bộ với Backend.
+// Quản lý giỏ hàng khách và giỏ hàng tài khoản, khóa dòng theo Variant và đồng bộ API.
 import { apiRequest } from "./api.js";
 
 const GUEST_CART_KEY = "anh-nguyet-cart";
@@ -26,6 +26,19 @@ function getCartStorageKey(scope) {
   return scope === "guest" ? GUEST_CART_KEY : `anh-nguyet-cart:${scope}`;
 }
 
+function getCartLineKey(item) {
+  if (item.item_type === "combo" || item.combo_id) {
+    const components = (Array.isArray(item.components) ? item.components : [])
+      .map((component) => `${Number(component.variant_id)}:${Number(component.quantity_per_bundle)}`)
+      .sort()
+      .join(",");
+    return `combo:${Number(item.combo_id)}:${Number(item.combo_revision_id)}:${components}`;
+  }
+  return item.variant_id
+    ? `variant:${String(item.variant_id)}`
+    : `product:${String(item._id ?? item.id)}`;
+}
+
 // Đọc dữ liệu giỏ hàng cục bộ và kiểm tra kiểu dữ liệu trước khi dùng.
 function readStoredCart(scope) {
   try {
@@ -48,7 +61,13 @@ let remoteWriteQueue = Promise.resolve();
 // Cộng số lượng của mọi dòng hàng trong giỏ.
 function countCartItems(items) {
   return items.reduce(
-    (sum, item) => sum + Math.max(0, Number(item.quantity) || 0),
+    (sum, item) => sum + (item.item_type === "combo" || item.combo_id
+      ? (Array.isArray(item.components) ? item.components : []).reduce(
+        (total, component) => total + Math.max(0, Number(component.quantity_per_bundle) || 0) *
+          Math.max(0, Number(item.bundle_quantity) || 0),
+        0,
+      )
+      : Math.max(0, Number(item.quantity) || 0)),
     0,
   );
 }
@@ -69,7 +88,7 @@ function dispatchCartSyncError(error) {
       detail: {
         message:
           error?.name === "TimeoutError"
-            ? "Máy chủ không phản hồi khi tải giỏ hàng."
+            ? "Không thể tải giỏ hàng lúc này."
             : error?.message || "Không thể đồng bộ giỏ hàng.",
       },
     }),
@@ -78,27 +97,51 @@ function dispatchCartSyncError(error) {
 
 // Lưu bản giỏ hàng theo phạm vi hiện hành.
 function storeLocalCart(scope, items) {
-  localStorage.setItem(getCartStorageKey(scope), JSON.stringify(items));
+  const variantOnly = items.filter((item) => item?.item_type !== "combo" && !item?.combo_id);
+  localStorage.setItem(getCartStorageKey(scope), JSON.stringify(variantOnly));
 }
 
 // Gửi các thay đổi giỏ hàng đã đăng nhập đến API tài khoản.
 function syncAccountCart(scope, auth, items, version) {
-  const requestItems = items.map((item) => ({
-    product_id: Number(item._id ?? item.id),
+  const variantItems = items.filter((item) => item.item_type !== "combo" && !item.combo_id);
+  const requestItems = variantItems.map((item) => ({
+    product_id: Number(item.product_id ?? item._id ?? item.id),
+    ...(item.variant_id ? { variant_id: Number(item.variant_id) } : {}),
     quantity: Number(item.quantity),
+    ...(item.price_snapshot !== undefined ? { price_snapshot: item.price_snapshot } : {}),
+    ...(item.price_confirmed && item.price_confirmation_token
+      ? { price_confirmation_token: item.price_confirmation_token }
+      : {}),
   }));
+  const path = "/cart/variants";
   const pendingLoad = activeLoad?.scope === scope ? activeLoad.promise : null;
 
   remoteWriteQueue = remoteWriteQueue
     .catch(() => {})
     .then(async () => {
       if (pendingLoad) await pendingLoad.catch(() => {});
-      const result = await apiRequest("/cart", {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${auth.token}` },
-        body: JSON.stringify({ items: requestItems }),
-        signal: AbortSignal.timeout(12000),
-      });
+      let result;
+      try {
+        result = await apiRequest(path, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${auth.token}` },
+          body: JSON.stringify({ items: requestItems }),
+          signal: AbortSignal.timeout(12000),
+        });
+      } catch (error) {
+        const defaultOnly = variantItems.every(
+          (item) => !item.variant_id || item.is_default_variant === true,
+        );
+        if (error.code !== "VARIANT_COMBO_SCHEMA_REQUIRED" || !defaultOnly) throw error;
+        result = await apiRequest("/cart", {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${auth.token}` },
+          body: JSON.stringify({
+            items: requestItems.map(({ product_id, quantity }) => ({ product_id, quantity })),
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+      }
       if (
         scope === activeScope &&
         version === mutationVersion &&
@@ -137,13 +180,13 @@ export function getCartCount() {
 }
 
 // Lưu các dòng hàng cục bộ rồi phát sự kiện cập nhật giao diện.
-export function writeCart(items) {
+export function writeCart(items, { sync = true } = {}) {
   cart = Array.isArray(items) ? items.map((item) => ({ ...item })) : [];
   mutationVersion++;
   storeLocalCart(activeScope, cart);
   dispatchCartUpdate();
 
-  if (activeAuth) {
+  if (activeAuth && sync) {
     syncAccountCart(activeScope, activeAuth, cart, mutationVersion);
   }
 }
@@ -168,10 +211,31 @@ export async function loadCart() {
 
   const scope = activeScope;
   const loadVersion = mutationVersion;
-  const promise = apiRequest("/cart", {
-    headers: { Authorization: `Bearer ${auth.token}` },
-    signal: AbortSignal.timeout(12000),
-  })
+  const loadAccountCart = async () => {
+    try {
+      const variantResult = await apiRequest("/cart/variants", {
+        headers: { Authorization: `Bearer ${auth.token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      try {
+        const comboResult = await apiRequest("/cart/combos", {
+          headers: { Authorization: `Bearer ${auth.token}` },
+          signal: AbortSignal.timeout(12000),
+        });
+        return { ...variantResult, data: [...(variantResult.data || []), ...(comboResult.data || [])] };
+      } catch (error) {
+        if (error.code !== "VARIANT_COMBO_SCHEMA_REQUIRED") throw error;
+        return variantResult;
+      }
+    } catch (error) {
+      if (error.code !== "VARIANT_COMBO_SCHEMA_REQUIRED") throw error;
+      return apiRequest("/cart", {
+        headers: { Authorization: `Bearer ${auth.token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+    }
+  };
+  const promise = loadAccountCart()
     .then((result) => {
       if (
         scope !== activeScope ||
@@ -209,7 +273,8 @@ export function addToCart(product, amount = 1) {
     throw new Error("Sản phẩm hiện không kinh doanh.");
   }
   const addAmount = Math.max(1, Math.floor(Number(amount) || 1));
-  const existing = cart.find((item) => String(item._id ?? item.id) === id);
+  const lineKey = getCartLineKey(product);
+  const existing = cart.find((item) => getCartLineKey(item) === lineKey);
   const nextQuantity = Number(existing?.quantity || 0) + addAmount;
   const stock = Number(product.stock);
   if (!Number.isFinite(stock) || stock < 0) {
@@ -221,7 +286,7 @@ export function addToCart(product, amount = 1) {
 
   const next = existing
     ? cart.map((item) =>
-        String(item._id ?? item.id) === id
+      getCartLineKey(item) === lineKey
           ? { ...product, quantity: nextQuantity }
           : item,
       )

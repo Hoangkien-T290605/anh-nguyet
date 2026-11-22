@@ -1,3 +1,4 @@
+<!-- Trang quản lý sản phẩm duy nhất; CATALOG Variant được mở dưới dạng modal trong cùng trang. -->
 <!doctype html>
 <html lang="vi">
   <head>
@@ -18,12 +19,12 @@
           <section class="admin-page-heading">
             <span>DANH MỤC KINH DOANH</span>
             <h1>Quản lý sản phẩm</h1>
-            <p>Thông tin được tải từ API sản phẩm hiện có.</p>
+            <p>Quản lý thông tin, tồn kho và phiên bản của sản phẩm.</p>
           </section>
           <section class="admin-products-panel" aria-label="Danh sách sản phẩm">
             <div class="admin-products-toolbar">
               <label class="admin-product-search">Tìm sản phẩm
-                <input type="search" data-product-search placeholder="Tên, mã hoặc danh mục" autocomplete="off" />
+                <input type="search" data-product-search placeholder="Tên hoặc danh mục" autocomplete="off" />
               </label>
               <label>Danh mục
                 <select data-product-category><option value="">Tất cả danh mục</option></select>
@@ -108,7 +109,7 @@
             <span data-product-cover-empty>Chưa có ảnh bìa</span>
             <figcaption data-product-cover-caption>Ảnh chính hiện tại · ảnh tham khảo được lưu riêng và không ghi đè ảnh chính.</figcaption>
           </figure>
-          <p class="admin-product-gallery-note admin-product-field-wide" id="product-cover-help">Ảnh tải lên được lưu trong kho ảnh cục bộ của Backend; đường dẫn ảnh bìa được lưu tại products.image.</p>
+          <p class="admin-product-gallery-note admin-product-field-wide" id="product-cover-help">Ảnh được lưu trong thư viện ảnh của sản phẩm và có thể thay đổi tại đây.</p>
           <label class="admin-product-field-wide">Thêm ảnh vào thư viện (JPG, PNG, WEBP hoặc GIF; tối đa 5 MB mỗi ảnh)
             <input name="images" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" data-product-gallery-files />
           </label>
@@ -131,6 +132,65 @@
           <button class="admin-primary-button" type="submit" data-product-save>Lưu sản phẩm</button>
         </div>
       </form>
+    </dialog>
+    <dialog class="admin-operation-dialog admin-catalog-dialog" data-variant-dialog>
+      <header class="admin-catalog-header">
+        <div>
+          <span class="admin-eyebrow">CATALOG</span>
+          <h2 data-variant-title>Quản lý phiên bản</h2>
+          <p class="admin-catalog-product-name" data-variant-product-name></p>
+        </div>
+        <button type="button" data-variant-close aria-label="Đóng CATALOG">×</button>
+      </header>
+      <div class="admin-catalog-body">
+        <p data-variant-message role="status" aria-live="polite"></p>
+        <section class="admin-catalog-section">
+          <div class="admin-catalog-section-heading"><h3>Danh sách Variant</h3><span>Mỗi dòng là một tổ hợp riêng</span></div>
+          <div class="admin-products-table-wrap admin-catalog-table-wrap">
+            <table class="admin-products-table admin-catalog-table">
+              <thead><tr><th>Ảnh</th><th>SKU</th><th>Tổ hợp</th><th>Giá</th><th>Tồn</th><th>Mặc định</th><th>Trạng thái</th><th></th></tr></thead>
+              <tbody data-variant-rows></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="admin-catalog-section">
+          <div class="admin-catalog-section-heading"><h3>Nhóm thuộc tính</h3><span>Cấu hình lựa chọn cho Variant</span></div>
+          <div data-option-groups></div>
+          <form data-option-form class="admin-catalog-form">
+            <label>Tên nhóm<input name="name" maxlength="100" required placeholder="Ví dụ: Khối lượng" /></label>
+            <label>Kiểu dữ liệu<select name="data_type"><option value="select">Lựa chọn</option><option value="text">Văn bản</option><option value="number">Số</option><option value="measure">Đo lường</option><option value="boolean">Có/Không</option></select></label>
+            <label>Đơn vị (nếu là đo lường)<input name="unit" maxlength="32" placeholder="Ví dụ: g, kg, ml" /></label>
+            <label class="admin-catalog-field-wide">Giá trị<textarea name="values" rows="3" maxlength="2000" required placeholder="Mỗi dòng một giá trị"></textarea></label>
+            <label class="admin-catalog-check"><input name="is_required" type="checkbox" checked /> Bắt buộc chọn</label>
+            <label class="admin-catalog-check"><input name="is_variant_option" type="checkbox" checked /> Dùng để tạo tổ hợp Variant</label>
+            <label class="admin-catalog-check"><input name="is_filterable" type="checkbox" /> Dùng để lọc sản phẩm</label>
+            <button class="admin-secondary-button admin-catalog-submit" type="submit">+ Thêm nhóm thuộc tính</button>
+          </form>
+        </section>
+        <section class="admin-catalog-section">
+          <div class="admin-catalog-section-heading"><h3>Thêm phiên bản</h3><span>Tạo tổ hợp hợp lệ cho sản phẩm</span></div>
+          <form data-variant-form class="admin-catalog-form">
+            <label>SKU<input name="sku" maxlength="100" required placeholder="Nhập mã SKU" /></label>
+            <label>Giá bán (VNĐ)<input name="price" type="number" min="0" step="0.01" required placeholder="Nhập giá bán (VNĐ)" /></label>
+            <div class="admin-catalog-image-picker admin-catalog-field-wide">
+              <div class="admin-catalog-image-picker-heading">
+                <div><strong>Ảnh đại diện Variant</strong></div>
+                <button type="button" class="admin-secondary-button" data-variant-use-main>Bỏ chọn</button>
+              </div>
+              <input type="hidden" name="image" data-variant-image-value />
+              <label class="admin-catalog-check"><input type="checkbox" name="use_main_image" data-variant-use-main-checkbox checked /> Dùng ảnh chính</label>
+              <div class="admin-catalog-image-grid" data-variant-image-grid></div>
+              <figure class="admin-catalog-image-preview" data-variant-image-preview>
+                <img alt="Xem trước ảnh đại diện Variant" data-variant-image-preview-img hidden />
+                <span data-variant-image-preview-empty>Ảnh đại diện sẽ dùng ảnh chính nếu không chọn ảnh riêng.</span>
+              </figure>
+            </div>
+            <div class="admin-catalog-option-fields admin-catalog-field-wide" data-variant-option-fields></div>
+            <label class="admin-catalog-check"><input name="is_default" type="checkbox" /> Đặt làm phiên bản mặc định</label>
+            <button class="admin-primary-button admin-catalog-submit" type="submit">+ Tạo phiên bản</button>
+          </form>
+        </section>
+      </div>
     </dialog>
     <script src="./config.js"></script>
     <script type="module" src="./src/js/admin/main.js"></script>

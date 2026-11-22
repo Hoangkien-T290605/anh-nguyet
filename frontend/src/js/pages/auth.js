@@ -1,4 +1,4 @@
-// Trang đăng nhập và đăng ký gửi dữ liệu đến các API xác thực hiện có.
+// Trang đăng nhập và đăng ký: kiểm tra biểu mẫu, gửi thông tin xác thực và lưu phiên JWT.
 import { apiRequest } from "../services/api.js";
 
 const LOGO_PATH = "./assets/logo-anh-nguyet.png";
@@ -159,13 +159,13 @@ export function mountAuth(mode) {
 
       if (laDangKy) {
         if (!ketQua.user || typeof ketQua.user !== "object") {
-          throw new Error("Máy chủ trả về kết quả đăng ký không hợp lệ.");
+          throw new Error("Không thể xác nhận đăng ký. Vui lòng thử lại.");
         }
         window.location.assign("login.html?registered=1");
         return;
       }
 
-      throw new Error("Máy chủ không trả thông tin phiên đăng nhập hợp lệ.");
+      throw new Error("Không thể xác nhận phiên đăng nhập.");
     } catch (loi) {
       showError(
         thongBaoLoi,

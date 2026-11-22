@@ -1,3 +1,4 @@
+// Trang quản lý nhân viên: vai trò, lời mời, mật khẩu và lịch sử thao tác.
 import { apiRequest } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 
@@ -92,7 +93,7 @@ export async function mountAdminEmployees() {
           `<option value="${role}" ${user.role === role ? "selected" : ""}>${ROLE_LABELS[role]}</option>`,
         ).join("");
         return `<tr>
-          <td><strong>${escapeHTML(user.full_name || "—")}</strong><small>#${escapeHTML(user.id)}${user.must_change_password ? " · Cần đổi mật khẩu" : ""}</small></td>
+          <td><strong>${escapeHTML(user.full_name || "—")}</strong><small>${user.must_change_password ? "Cần đổi mật khẩu" : escapeHTML(user.email || "")}</small></td>
           <td>${escapeHTML(user.email || "—")}</td>
           <td>${escapeHTML(user.phone || "—")}</td>
           <td>${user.is_active ? "Đang hoạt động" : "Đã khóa"}</td>
@@ -162,7 +163,7 @@ export async function mountAdminEmployees() {
       const result = await apiRequest(`/admin/employee-role-history?${query}`, { headers });
       const list = Array.isArray(result.data) ? result.data : [];
       historyRows.innerHTML = list.map((item) => `<tr>
-        <td><strong>${escapeHTML(item.employee_name || "Tài khoản")}</strong><small>#${escapeHTML(item.employee_user_id)} · ${escapeHTML(item.employee_email || "—")}</small></td>
+        <td><strong>${escapeHTML(item.employee_name || "Tài khoản")}</strong><small>${escapeHTML(item.employee_email || "—")}</small></td>
         <td>${escapeHTML(HISTORY_LABELS[item.action] || item.action)}</td>
         <td>${escapeHTML(ROLE_LABELS[item.role_before] || "—")} → ${escapeHTML(ROLE_LABELS[item.role_after] || "—")}</td>
         <td>${escapeHTML(item.admin_name || "Tài khoản Admin đã xóa")}</td>
@@ -331,7 +332,7 @@ export async function mountAdminEmployees() {
     const statusButton = event.target.closest("[data-employee-status]");
     if (statusButton && !saving) {
       const active = statusButton.dataset.nextActive === "true";
-      if (!window.confirm(`${active ? "Kích hoạt" : "Khóa"} tài khoản Nhân viên #${statusButton.dataset.employeeStatus}?`)) return;
+      if (!window.confirm(`${active ? "Kích hoạt" : "Khóa"} tài khoản nhân viên này?`)) return;
       saving = true;
       try {
         const result = await apiRequest(`/admin/employees/${encodeURIComponent(statusButton.dataset.employeeStatus)}/status`, {
@@ -354,7 +355,7 @@ export async function mountAdminEmployees() {
       resetForm.reset();
       resetForm.dataset.userId = reset.dataset.employeeReset;
       resetForm.elements.temporary_password.value = makeTemporaryPassword();
-      document.querySelector("[data-employee-reset-name]").textContent = user?.full_name || `Tài khoản #${reset.dataset.employeeReset}`;
+      document.querySelector("[data-employee-reset-name]").textContent = user?.full_name || "Tài khoản nhân viên";
       resetMessage.hidden = true;
       resetDialog.showModal();
     }
@@ -364,7 +365,7 @@ export async function mountAdminEmployees() {
     const select = event.target.closest("[data-employee-role]");
     if (!select || saving) return;
     const nextRole = select.value;
-    if (!window.confirm(`Xác nhận đổi tài khoản #${select.dataset.employeeRole} sang vai trò ${ROLE_LABELS[nextRole]}?`)) {
+    if (!window.confirm(`Xác nhận đổi tài khoản sang vai trò ${ROLE_LABELS[nextRole]}?`)) {
       await loadEmployees();
       return;
     }

@@ -1,3 +1,5 @@
+// Tiện ích lưu ảnh cục bộ dùng chung cho ảnh sản phẩm, gallery và avatar/review.
+// Module tạo tên tệp an toàn, xác minh phần mở rộng và ghi tệp vào thư mục uploads.
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");

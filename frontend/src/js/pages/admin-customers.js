@@ -1,4 +1,5 @@
-import { apiRequest, getAvatarUrl } from "../services/api.js";
+// Trang quản lý khách hàng: hồ sơ, địa chỉ, đơn hàng, đánh giá và phân trang.
+import { apiRequest, getApiAssetUrl, getAvatarUrl } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
@@ -33,6 +34,7 @@ function getInitials(name) {
 
 export async function mountAdminCustomers() {
   const search = document.querySelector("[data-customer-search]");
+  const statusFilter = document.querySelector("[data-customer-status]");
   const message = document.querySelector("[data-customer-message]");
   const tableWrap = document.querySelector("[data-customer-table-wrap]");
   const rows = document.querySelector("[data-customer-rows]");
@@ -97,6 +99,7 @@ export async function mountAdminCustomers() {
           <td>${escapeHTML(customer.email || "—")}</td>
           <td>${escapeHTML(customer.phone || "—")}</td>
           <td>${escapeHTML(formatDate(customer.created_at))}</td>
+          <td>${customer.account_status == null ? "Không có dữ liệu trạng thái" : escapeHTML(customer.account_status)}</td>
           <td><button type="button" class="admin-customer-view" data-view-customer="${escapeHTML(id)}" ${pendingDetails.has(id) ? "disabled" : ""}>${pendingDetails.has(id) ? "Đang tải..." : "Xem chi tiết"}</button></td>
         </tr>`;
       }).join("");
@@ -117,6 +120,9 @@ export async function mountAdminCustomers() {
     const query = new URLSearchParams({ page: String(currentPage), limit: String(PAGE_LIMIT) });
     const searchValue = search.value.trim();
     if (searchValue) query.set("q", searchValue);
+    if (statusFilter?.value && statusFilter.value !== "all") {
+      query.set("status", statusFilter.value);
+    }
 
     try {
       const result = await apiRequest(`/admin/customers?${query}`, {
@@ -125,7 +131,7 @@ export async function mountAdminCustomers() {
       });
       if (requestId !== listRequestId) return;
       if (!Array.isArray(result.data) || !Number.isFinite(Number(result.count))) {
-        throw new Error("Máy chủ trả về danh sách khách hàng không hợp lệ.");
+        throw new Error("Không thể tải danh sách khách hàng.");
       }
       customers = result.data;
       totalCount = Number(result.count);
@@ -156,6 +162,7 @@ export async function mountAdminCustomers() {
     const initials = getInitials(customer.full_name);
     const addresses = Array.isArray(customer.addresses) ? customer.addresses : [];
     const orders = Array.isArray(customer.orders) ? customer.orders : [];
+    const reviews = Array.isArray(customer.reviews) ? customer.reviews : [];
     const orderSummary = customer.order_summary || {};
     detailContent.innerHTML = `<section class="admin-customer-profile">
       <span class="admin-customer-avatar admin-customer-avatar-large"><span data-detail-initials ${avatar ? "hidden" : ""}>${escapeHTML(initials)}</span>${avatar ? `<img src="${escapeHTML(avatar)}" alt="Ảnh đại diện ${escapeHTML(customer.full_name || "khách hàng")}" data-detail-avatar />` : ""}</span>
@@ -164,11 +171,18 @@ export async function mountAdminCustomers() {
         <div><dt>Email</dt><dd>${escapeHTML(customer.email || "—")}</dd></div>
         <div><dt>Số điện thoại</dt><dd>${escapeHTML(customer.phone || "—")}</dd></div>
         <div><dt>Vai trò</dt><dd>${customer.role === "customer" ? "Khách hàng" : escapeHTML(customer.role || "—")}</dd></div>
+        <div><dt>Trạng thái tài khoản</dt><dd>${customer.account_status == null ? "Chưa cập nhật" : escapeHTML(customer.account_status)}</dd></div>
         <div><dt>Ngày đăng ký</dt><dd>${escapeHTML(formatDate(customer.created_at))}</dd></div>
       </dl>
     </section>
+    ${customer.address ? `<section class="admin-customer-addresses"><h3>Địa chỉ tài khoản</h3><p>${escapeHTML(customer.address)}</p></section>` : ""}
     <section class="admin-customer-addresses"><h3>Địa chỉ giao hàng</h3>${addresses.length ? `<div class="admin-customer-address-list">${addresses.map((address) => `<article class="admin-customer-address"><div><strong>${escapeHTML(address.recipient_name || "Người nhận")}</strong>${address.is_default ? '<span class="admin-customer-default">Mặc định</span>' : ""}</div><p>${escapeHTML(address.phone || "—")}</p><p>${escapeHTML(address.address || "—")}</p></article>`).join("")}</div>` : '<p class="admin-customer-no-address">Khách hàng chưa lưu địa chỉ giao hàng.</p>'}</section>
-    <section class="admin-customer-addresses"><h3>Lịch sử mua hàng</h3><p>${Number(orderSummary.order_count || 0)} đơn · ${Number(orderSummary.completed_order_count || 0)} đơn hoàn thành · Tổng giá trị hoàn thành ${new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(Number(orderSummary.completed_order_value) || 0)}</p>${orders.length ? `<div class="admin-products-table-wrap"><table class="admin-products-table"><thead><tr><th>Mã đơn</th><th>Ngày</th><th>Trạng thái</th><th>Tổng tiền</th></tr></thead><tbody>${orders.map((order) => `<tr><td><a href="admin-orders.html">#${escapeHTML(order.id)}</a></td><td>${escapeHTML(formatDate(order.created_at))}</td><td>${escapeHTML(order.status || "—")}</td><td>${new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(Number(order.total_amount) || 0)}</td></tr>`).join("")}</tbody></table></div>` : "<p>Khách hàng chưa có đơn hàng.</p>"}</section>`;
+    <section class="admin-customer-addresses"><h3>Lịch sử mua hàng</h3><p>${Number(orderSummary.order_count || 0)} đơn · ${Number(orderSummary.completed_order_count || 0)} đơn hoàn thành · Tổng giá trị hoàn thành ${new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(Number(orderSummary.completed_order_value) || 0)}</p>${orders.length ? `<div class="admin-products-table-wrap"><table class="admin-products-table"><thead><tr><th>Mã đơn</th><th>Ngày</th><th>Trạng thái</th><th>Tổng tiền</th><th>Thao tác</th></tr></thead><tbody>${orders.map((order) => `<tr><td>#${escapeHTML(order.id)}</td><td>${escapeHTML(formatDate(order.created_at))}</td><td>${escapeHTML(order.status || "—")}</td><td>${new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(Number(order.total_amount) || 0)}</td><td><a href="admin-orders.html?order=${encodeURIComponent(order.id)}#admin-order-${encodeURIComponent(order.id)}">Xem đơn hàng</a></td></tr>`).join("")}</tbody></table></div>` : "<p>Khách hàng chưa có đơn hàng.</p>"}</section>
+    <section class="admin-customer-addresses"><h3>Lịch sử đánh giá</h3>${customer.reviews_available === false ? "<p>Database hiện chưa kích hoạt liên kết đánh giá với tài khoản.</p>" : reviews.length ? `<div class="admin-customer-review-list">${reviews.map((review) => {
+      const visible = review.is_visible !== false && review.is_visible !== 0;
+      const media = Array.isArray(review.media) ? review.media : [];
+      const images = media.map((item) => getApiAssetUrl(typeof item === "string" ? item : item?.url)).filter(Boolean);
+    }).join("")}</div>` : "<p>Khách hàng chưa gửi đánh giá.</p>"}</section>`;
 
     detailContent.querySelector("[data-detail-avatar]")?.addEventListener("error", (event) => {
       event.currentTarget.hidden = true;
@@ -190,7 +204,7 @@ export async function mountAdminCustomers() {
       });
       if (requestId !== detailRequestId) return;
       if (!result.data || String(result.data.id) !== id) {
-        throw new Error("Máy chủ trả về chi tiết khách hàng không hợp lệ.");
+        throw new Error("Không thể tải chi tiết khách hàng.");
       }
       renderCustomerDetail(result.data);
     } catch (error) {
@@ -212,6 +226,10 @@ export async function mountAdminCustomers() {
       currentPage = 1;
       void loadCustomers();
     }, 300);
+  });
+  statusFilter?.addEventListener("change", () => {
+    currentPage = 1;
+    void loadCustomers();
   });
   pagination.addEventListener("click", (event) => {
     const button = event.target.closest("[data-customer-page]");

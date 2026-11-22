@@ -220,7 +220,7 @@ async function loadMoreBestSellers() {
       { signal: AbortSignal.timeout(12000) },
     );
     if (!Array.isArray(result.data)) {
-      throw new Error("Máy chủ trả về danh sách sản phẩm bán chạy không hợp lệ.");
+      throw new Error("Không thể tải danh sách sản phẩm nổi bật.");
     }
     const knownIds = new Set(
       bestSellerProducts.map((product) => String(product.id ?? product._id)),
@@ -321,7 +321,7 @@ export async function mountHome() {
       signal: AbortSignal.timeout(12000),
     });
     if (!Array.isArray(result.data)) {
-      throw new Error("Máy chủ trả về danh sách sản phẩm bán chạy không hợp lệ.");
+      throw new Error("Không thể tải danh sách sản phẩm nổi bật.");
     }
     bestSellerProducts = result.data;
     bestSellerOffset = Number(result.offset) + result.data.length;

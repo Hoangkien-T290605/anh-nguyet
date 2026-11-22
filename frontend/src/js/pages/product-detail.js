@@ -191,14 +191,33 @@ export async function mountProductDetail() {
     const product = products.find((item) => String(item.id ?? item._id) === id);
     if (!product) throw new ProductNotFoundError();
 
-    const stockValue = Number(product.stock);
-    const hasStockValue = product.stock !== null && product.stock !== undefined && product.stock !== "";
-    const hasValidStock = hasStockValue && Number.isSafeInteger(stockValue) && stockValue >= 0;
-    const stock = hasValidStock ? stockValue : 0;
-    const price = Number(product.price);
-    if (product.price === null || product.price === undefined || product.price === "" || !Number.isFinite(price) || price < 0) {
+    let variants = [];
+    try {
+      const variantResponse = await apiRequest(`/products/${encodeURIComponent(id)}/variants`, {
+        signal: AbortSignal.timeout(12000),
+      });
+      if (Array.isArray(variantResponse.data)) variants = variantResponse.data;
+    } catch (error) {
+      if (error.code !== "VARIANT_COMBO_SCHEMA_REQUIRED") throw error;
+    }
+    let selectedVariant =
+      variants.find((variant) => variant.is_default) || variants[0] || null;
+    let stock = Number(selectedVariant?.stock ?? product.stock);
+    let hasValidStock =
+      selectedVariant || product.stock !== null && product.stock !== undefined && product.stock !== ""
+        ? Number.isSafeInteger(stock) && stock >= 0
+        : false;
+    let price = Number(selectedVariant?.price ?? product.price);
+    if (!Number.isFinite(price) || price < 0) {
       throw new Error("Dữ liệu giá sản phẩm không hợp lệ.");
     }
+    const describeVariant = (variant) =>
+      variant.options?.length
+        ? variant.options.map((option) => `${option.name}: ${option.value}`).join(" · ")
+        : "Phiên bản mặc định";
+    const variantChoiceMarkup = variants.length
+      ? `<label class="detail-variant-choice">Phiên bản<select data-product-variant>${variants.map((variant) => `<option value="${Number(variant.id)}" ${Number(variant.id) === Number(selectedVariant?.id) ? "selected" : ""}>${escapeHTML(describeVariant(variant))}${variant.stock > 0 ? "" : " · Hết hàng"}</option>`).join("")}</select></label>`
+      : "";
     let images = getProductImages(product);
     try {
       const gallery = await apiRequest(`/products/${encodeURIComponent(id)}/images`, {
@@ -285,8 +304,8 @@ export async function mountProductDetail() {
         <div class="detail-info">
           <p class="detail-eyebrow">ÁNH NGUYỆT COLLECTION</p><span class="detail-category">${escapeHTML(product.category || "Chưa phân loại")}</span><h1>${escapeHTML(product.name)}</h1>${productDetails.short_description ? `<p class="detail-short-description">${escapeHTML(productDetails.short_description)}</p>` : ""}
           <div class="detail-rating-summary">${reviewCount ? `<strong>${rating.toFixed(1)} / 5</strong>${renderStars(rating)}<span>${reviewCount} đánh giá</span>` : '<span class="product-rating-empty">Chưa có đánh giá</span>'}</div>
-          <p class="detail-code">Mã sản phẩm: #${escapeHTML(product.id ?? product._id)}</p><strong class="detail-price">${formatPrice(product.price)}</strong>
-          <div class="detail-stock"><span>Tình trạng:</span>${!hasValidStock ? '<strong class="out-stock">Chưa xác định được tồn kho</strong>' : stock > 0 ? `<strong class="in-stock">Còn hàng (${stock} sản phẩm)</strong>` : '<strong class="out-stock">Tạm hết hàng</strong>'}</div>
+          <p class="detail-code">Mã sản phẩm: #${escapeHTML(product.id ?? product._id)}</p>${variantChoiceMarkup}<p class="detail-code" data-variant-sku ${selectedVariant?.sku ? "" : "hidden"}>SKU: ${escapeHTML(selectedVariant?.sku || "")}</p><strong class="detail-price" data-variant-price>${formatPrice(price)}</strong>
+          <div class="detail-stock"><span>Tình trạng:</span><strong class="${!hasValidStock || stock <= 0 ? "out-stock" : "in-stock"}" data-variant-stock>${!hasValidStock ? "Chưa xác định được tồn kho" : stock > 0 ? `Còn hàng (${stock} sản phẩm)` : "Tạm hết hàng"}</strong></div>
           <div class="detail-quantity"><span>Số lượng:</span><div class="quantity-control-control"><button type="button" data-quantity="minus" aria-label="Giảm số lượng" disabled>−</button><input id="detail-quantity" type="number" min="1" max="${Math.max(1, stock)}" value="1" aria-label="Số lượng sản phẩm" ${!hasValidStock || stock <= 0 ? "disabled" : ""}><button type="button" data-quantity="plus" aria-label="Tăng số lượng" ${!hasValidStock || stock <= 1 ? "disabled" : ""}>+</button></div></div>
           <div class="detail-tong"><span>Tạm tính:</span><strong id="detail-tong">${formatPrice(price)}</strong></div>
           <div class="detail-purchase-actions"><button type="button" class="detail-add-button" data-detail-add ${!hasValidStock || stock <= 0 ? "disabled" : ""}>🛒 Thêm vào giỏ hàng</button><button type="button" class="detail-buy-button" data-detail-buy ${!hasValidStock || stock <= 0 ? "disabled" : ""}>Mua ngay</button></div>
@@ -310,6 +329,10 @@ export async function mountProductDetail() {
       <section class="detail-section"><h2>SẢN PHẨM LIÊN QUAN</h2>${related.length ? `<div class="product-grid">${related.map((item, index) => createProductCard(item, index)).join("")}</div>` : '<p class="detail-empty">Chưa có sản phẩm liên quan.</p>'}</section>`;
 
     const quantityInput = root.querySelector("#detail-quantity");
+    const detailPrice = root.querySelector("[data-variant-price]");
+    const detailStock = root.querySelector("[data-variant-stock]");
+    const detailSku = root.querySelector("[data-variant-sku]");
+    const purchaseButtons = root.querySelectorAll("[data-detail-add], [data-detail-buy]");
     // Giới hạn số lượng theo tồn kho rồi cập nhật thành tiền.
     const capNhatSoLuong = (value) => {
       const quantity = hasValidStock && stock > 0
@@ -324,10 +347,43 @@ export async function mountProductDetail() {
       root.querySelector('[data-quantity="plus"]').disabled =
         Number(quantityInput.value) >= stock || stock <= 0;
     };
+    // Áp dụng lựa chọn Variant: cập nhật SKU, giá, tồn kho, số lượng và ảnh đại diện.
+    const applyVariant = (variant) => {
+      selectedVariant = variant;
+      stock = Number(variant.stock);
+      hasValidStock = Number.isSafeInteger(stock) && stock >= 0;
+      price = Number(variant.price);
+      detailPrice.textContent = formatPrice(price);
+      detailSku.textContent = variant.sku ? `SKU: ${variant.sku}` : "";
+      detailSku.hidden = !variant.sku;
+      detailStock.textContent = !hasValidStock
+        ? "Chưa xác định được tồn kho"
+        : stock > 0
+          ? `Còn hàng (${stock} sản phẩm)`
+          : "Tạm hết hàng";
+      detailStock.className = stock > 0 && hasValidStock ? "in-stock" : "out-stock";
+      quantityInput.max = String(Math.max(1, stock));
+      quantityInput.disabled = !hasValidStock || stock <= 0;
+      purchaseButtons.forEach((button) => {
+        button.disabled = !hasValidStock || stock <= 0;
+      });
+      capNhatSoLuong(1);
+      const mainImage = root.querySelector("#detail-image");
+      const fallbackImage = getProductImageUrl(product.image);
+      const variantImage = getProductImageUrl(variant.image);
+      if (mainImage) mainImage.src = variantImage || fallbackImage || "";
+    };
     quantityInput.addEventListener("input", () =>
       capNhatSoLuong(quantityInput.value),
     );
     root.addEventListener("change", (event) => {
+      if (event.target.matches("[data-product-variant]")) {
+        const variant = variants.find(
+          (item) => String(item.id) === event.target.value,
+        );
+        if (variant) applyVariant(variant);
+        return;
+      }
       if (!event.target.matches("[data-review-images]")) return;
       const files = Array.from(event.target.files || []);
       const status = event.target.form.querySelector("[data-review-form-status]");
@@ -406,7 +462,10 @@ export async function mountProductDetail() {
         const existingQuantity = readCart()
           .filter(
             (item) =>
-              String(item._id ?? item.id) === String(product._id ?? product.id),
+              selectedVariant
+                ? Number(item.variant_id) === Number(selectedVariant.id)
+                : !item.variant_id &&
+                  String(item._id ?? item.id) === String(product._id ?? product.id),
           )
           .reduce((sum, item) => {
             const itemQuantity = Number(item.quantity);
@@ -419,7 +478,21 @@ export async function mountProductDetail() {
             throw new Error("Số lượng sản phẩm không hợp lệ.");
           if (existingQuantity + quantity > stock)
             throw new Error("Số lượng mua vượt quá số lượng tồn kho.");
-          addToCart(product, quantity);
+          addToCart({
+            ...product,
+            ...(selectedVariant
+              ? {
+                  variant_id: Number(selectedVariant.id),
+                  is_default_variant: Boolean(selectedVariant.is_default),
+                  price_snapshot: selectedVariant.price,
+                  price_confirmation_token: selectedVariant.price_confirmation_token,
+                  sku: selectedVariant.sku,
+                  options: selectedVariant.options || [],
+                }
+              : {}),
+            price,
+            stock,
+          }, quantity);
           if (addButton.matches("[data-detail-buy]")) {
             window.location.href = "cart.html";
             return;
@@ -436,8 +509,23 @@ export async function mountProductDetail() {
           (item) => String(item._id ?? item.id) === relatedAdd.dataset.addCart,
         );
         if (!relatedProduct) return;
+        if (Number(relatedProduct.variant_count) > 1) {
+          window.location.href = `product-detail.html?id=${encodeURIComponent(relatedAdd.dataset.addCart)}`;
+          return;
+        }
         try {
-          addToCart(relatedProduct);
+          addToCart({
+            ...relatedProduct,
+            ...(relatedProduct.default_variant_id
+              ? {
+                variant_id: relatedProduct.default_variant_id,
+                is_default_variant: true,
+                stock: relatedProduct.default_variant_stock,
+                price_snapshot: relatedProduct.starting_price ?? relatedProduct.price,
+              }
+              : {}),
+            price: relatedProduct.starting_price ?? relatedProduct.price,
+          });
           showToast(`Đã thêm "${relatedProduct.name}" vào giỏ hàng.`);
         } catch (error) {
           showToast(error.message);

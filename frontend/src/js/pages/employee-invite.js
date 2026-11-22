@@ -1,3 +1,4 @@
+// Trang xử lý lời mời nhân viên thông qua mã mời được cấp.
 import { apiRequest } from "../services/api.js";
 
 export async function mountEmployeeInvitation() {

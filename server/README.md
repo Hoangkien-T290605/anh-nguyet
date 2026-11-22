@@ -43,3 +43,7 @@ Go Live yêu cầu health báo database `anh_nguyet` trước khi mở Frontend.
 ## Tài khoản Employee
 
 Migration `014_employee_roles_and_accounts.sql` bổ sung role Employee, cờ trạng thái, lời mời một lần (chỉ lưu SHA-256 token) và lịch sử phân quyền; chỉ chạy qua runner được phê duyệt sau backup và restore kiểm chứng. Admin có thể cấp role cho Customer hiện có mà không đổi email/mật khẩu/lịch sử đơn hàng, hoặc mời email chưa đăng ký. Người nhận tự đặt tên/mật khẩu; lời mời hết hạn sau 48 giờ và có thể gửi lại/thu hồi. API quản lý Employee yêu cầu toàn bộ schema 014; thiếu schema không khóa các API Admin nghiệp vụ hiện có. JWT được đối chiếu role/trạng thái từ MySQL mỗi request; cờ khóa/buộc đổi mật khẩu chỉ áp dụng cho Employee. Email không được coi là gửi thành công nếu SMTP thất bại. Không sửa `.env` hoặc tự chạy migration trong lúc ứng dụng đang hoạt động.
+
+## Variant sản phẩm
+
+Backend quản lý Variant qua migration `015`–`018`; việc đọc trạng thái schema không tự áp dụng migration. Migration 017 chỉ tạo thuộc tính động Variant; không tạo bảng Combo. Migration 018 chỉ tạo cart/order/inventory theo Variant. Checkout xác minh lại Variant, giá và tồn kho trong transaction, lưu snapshot SKU/lựa chọn Variant trong đơn hàng và hoàn tồn theo đúng Variant khi hủy. Không còn API hoặc luồng Combo ghép nhiều sản phẩm.

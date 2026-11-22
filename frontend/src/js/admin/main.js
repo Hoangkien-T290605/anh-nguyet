@@ -1,3 +1,4 @@
+// Bộ khởi động trang quản trị; xác minh phiên, phân quyền và nạp module theo trang.
 import { apiRequest } from "../services/api.js";
 import { mountAdminShell } from "./shell.js";
 
@@ -81,6 +82,8 @@ async function startAdminPage() {
     } else if (pageKey === "products" && !employeePortal) {
       const { mountAdminProducts } = await import("../pages/admin-products.js");
       await mountAdminProducts();
+    } else if (pageKey === "combos" && !employeePortal) {
+      window.location.replace("admin-products.html");
     } else if (pageKey === "categories" && !employeePortal) {
       const { mountAdminCategories } = await import("../pages/admin-categories.js");
       await mountAdminCategories();

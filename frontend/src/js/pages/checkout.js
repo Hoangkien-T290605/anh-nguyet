@@ -33,7 +33,9 @@ function getOrderAttemptKey(payload, auth) {
     voucher_code: payload.voucher_code ?? null,
     items: payload.items
       .slice()
-      .sort((left, right) => left.product_id - right.product_id),
+      .sort((left, right) => String(left.item_type || "product").localeCompare(String(right.item_type || "product")) ||
+        Number(left.product_id || left.combo_id) - Number(right.product_id || right.combo_id) ||
+        Number(left.variant_id || left.combo_revision_id || 0) - Number(right.variant_id || right.combo_revision_id || 0)),
   };
   const signature = JSON.stringify(canonical);
   try {
@@ -95,7 +97,7 @@ function loadAddressesForSession(auth) {
     try {
       result = await response.json();
     } catch {
-      throw new Error("Máy chủ trả về dữ liệu địa chỉ không hợp lệ.");
+      throw new Error("Không thể tải dữ liệu địa chỉ.");
     }
     if (response.status === 401) {
       localStorage.removeItem(AUTH_KEY);
@@ -118,7 +120,7 @@ function loadAddressesForSession(auth) {
 export async function mountCheckout() {
   const root = document.getElementById("checkout-goc");
   await loadCart();
-  let cart = readCart();
+  let cart = readCart().filter((item) => item?.item_type !== "combo" && !item?.combo_id);
   let auth = readAuthSession();
   let addresses = [];
   let selectedId = "";
@@ -152,20 +154,62 @@ export async function mountCheckout() {
   let quantityCount = 0;
 
   function currentCartSignature() {
-    return JSON.stringify(cart.map((item) => ({ product_id: Number(item._id ?? item.id), quantity: Number(item.quantity) })).sort((a, b) => a.product_id - b.product_id));
+    return JSON.stringify(cart.map((item) => ({
+      ...(item.item_type === "combo" || item.combo_id ? {
+        item_type: "combo",
+        combo_id: Number(item.combo_id),
+        combo_revision_id: Number(item.combo_revision_id),
+        bundle_quantity: Number(item.bundle_quantity),
+        components: (item.components || []).map((component) => ({
+          variant_id: Number(component.variant_id),
+          quantity_per_bundle: Number(component.quantity_per_bundle),
+        })).sort((a, b) => a.variant_id - b.variant_id),
+      } : {
+      product_id: Number(item.product_id ?? item._id ?? item.id),
+      ...(item.variant_id ? { variant_id: Number(item.variant_id) } : {}),
+      ...(item.price_snapshot !== undefined ? { price_snapshot: item.price_snapshot } : {}),
+      ...(item.price_confirmation_token
+        ? { price_confirmation_token: item.price_confirmation_token }
+        : {}),
+      quantity: Number(item.quantity),
+      }),
+    })).sort((a, b) =>
+      Number(a.product_id || a.combo_id) - Number(b.product_id || b.combo_id) ||
+      Number(a.variant_id || a.combo_revision_id || 0) - Number(b.variant_id || b.combo_revision_id || 0),
+    ));
+  }
+
+  function hasComboItems() {
+    return cart.some((item) => item.item_type === "combo" || item.combo_id);
   }
 
   // Tính lại tạm tính và tổng số lượng từ dữ liệu giỏ hàng hiện hành.
   // Tính tạm tính và tổng số lượng từ các dòng giỏ hàng hiện tại.
   function updateCartTotal() {
     subtotal = cart.reduce(
-      (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0),
+      (sum, item) => sum + Number(item.price || 0) *
+        (item.item_type === "combo" || item.combo_id
+          ? Number(item.bundle_quantity || 0)
+          : Number(item.quantity || 0)),
       0,
     );
     quantityCount = cart.reduce(
-      (sum, item) => sum + Number(item.quantity || 0),
+      (sum, item) => sum + (item.item_type === "combo" || item.combo_id
+        ? (item.components || []).reduce((total, component) =>
+          total + Number(component.quantity_per_bundle || 0) * Number(item.bundle_quantity || 0), 0)
+        : Number(item.quantity || 0)),
       0,
     );
+    if (hasComboItems() && voucherCode) {
+      voucherValidationId += 1;
+      isValidatingVoucher = false;
+      pendingVoucherRevalidation = "";
+      voucherResult = null;
+      voucherCartSignature = "";
+      voucherCode = "";
+      voucherMessage = "Combo không áp dụng Voucher trong phiên bản này.";
+      voucherError = true;
+    }
     if (voucherResult && voucherCartSignature !== currentCartSignature()) {
       voucherResult = null;
       voucherMessage = "Giỏ hàng đã thay đổi; vui lòng kiểm tra lại mã giảm giá.";
@@ -221,11 +265,14 @@ export async function mountCheckout() {
     return cart
       .map((item) => {
         const id = String(item._id ?? item.id ?? "");
+        const isCombo = item.item_type === "combo" || item.combo_id;
         const image = getProductImageUrl(item.image);
         const name = escapeHTML(item.name || "Sản phẩm");
-        const quantity = Math.max(1, Number(item.quantity) || 1);
+        const quantity = isCombo
+          ? Math.max(1, Number(item.bundle_quantity) || 1)
+          : Math.max(1, Number(item.quantity) || 1);
         const itemTotal = Number(item.price || 0) * quantity;
-        return `<article class="checkout-product-row"><div class="checkout-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${name}" loading="lazy" data-checkout-image />` : ""}<span ${image ? "hidden" : ""}>❋</span></div><div class="checkout-product-info"><span>${escapeHTML(item.category || "Sản phẩm")}</span><strong>${name}</strong><small>${formatPrice(item.price)} × ${quantity}</small></div><strong class="checkout-product-tong">${formatPrice(itemTotal)}</strong><span class="checkout-product-code" hidden>${escapeHTML(id)}</span></article>`;
+        return `<article class="checkout-product-row"><div class="checkout-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${name}" loading="lazy" data-checkout-image />` : ""}<span ${image ? "hidden" : ""}>❋</span></div><div class="checkout-product-info"><span>${escapeHTML(isCombo ? "Combo" : item.category || "Sản phẩm")}</span><strong>${name}</strong><small>${formatPrice(item.price)} × ${quantity} ${isCombo ? "bộ" : ""}</small>${isCombo ? (item.components || []).map((component) => `<small>• ${escapeHTML(component.product_name || "Thành phần")} × ${Number(component.quantity_per_bundle)} / bộ</small>`).join("") : ""}</div><strong class="checkout-product-tong">${formatPrice(itemTotal)}</strong><span class="checkout-product-code" hidden>${escapeHTML(id)}</span></article>`;
       })
       .join("");
   }
@@ -253,7 +300,15 @@ export async function mountCheckout() {
         </div>
         <div class="checkout-success-frame">
           <h2>Sản phẩm đã đặt</h2>
-          ${orderItems.map((item) => `<div class="checkout-success-item"><span>${escapeHTML(item.product_name || "Sản phẩm")} × ${Number(item.quantity) || 0}</span><strong>${formatPrice(item.line_total)}</strong></div>`).join("")}
+          ${orderItems.map((item) => {
+            const details = [
+              item.variant_sku ? `SKU: ${item.variant_sku}` : "",
+              Array.isArray(item.variant_options)
+                ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
+                : "",
+            ].filter(Boolean).join(" · ");
+            return `<div class="checkout-success-item"><span>${escapeHTML(item.combo_name || item.product_name || "Sản phẩm")} × ${item.item_type === "combo" ? Number(item.bundle_quantity) || 0 : Number(item.quantity) || 0}${details ? `<small>${escapeHTML(details)}</small>` : ""}${item.item_type === "combo" ? (item.components || []).map((component) => `<small>• ${escapeHTML(component.product_name || "Thành phần")} × ${Number(component.quantity_total) || 0}</small>`).join("") : ""}</span><strong>${formatPrice(item.line_total)}</strong></div>`;
+          }).join("")}
           <div class="checkout-success-item"><span>Giao hàng · ${escapeHTML(createdOrder.shipping_region_name || "Khu vực đã chọn")}</span><strong>${formatPrice(createdOrder.shipping_fee)}</strong></div>
           ${Number(createdOrder.discount_amount) > 0 ? `<div class="checkout-success-item"><span>Mã ${escapeHTML(createdOrder.voucher_code || "voucher")} · giảm giá</span><strong>−${formatPrice(createdOrder.discount_amount)}</strong></div>` : ""}
           <div class="checkout-success-tong"><span>Tổng thanh toán</span><strong>${formatPrice(createdOrder.total_amount)}</strong></div>
@@ -303,7 +358,9 @@ export async function mountCheckout() {
         ? `<p class="checkout-voucher-message" role="status">Giỏ hàng chưa đạt điều kiện đơn tối thiểu của các mã hiện có.</p>`
         : availableVoucherMessage ? `<p class="checkout-voucher-message" role="status">${escapeHTML(availableVoucherMessage)}</p>` : "";
 
-    const voucherControlMarkup = `<div class="checkout-voucher-control"><label for="checkout-voucher-code">Mã giảm giá</label><div><input id="checkout-voucher-code" name="voucher-code" maxlength="40" autocomplete="off" value="${escapeHTML(voucherCode)}" placeholder="Nhập mã voucher" ${isValidatingVoucher || isSubmitting ? "disabled" : ""} /><button class="checkout-voucher-button" type="button" data-voucher-validate ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>${isValidatingVoucher ? "ĐANG KIỂM TRA..." : "ÁP DỤNG"}</button>${activeVoucherResult ? `<button class="checkout-voucher-button checkout-voucher-remove" type="button" data-voucher-remove ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>GỠ MÃ</button>` : ""}</div>${voucherMessage ? `<p class="checkout-voucher-message ${voucherError ? "is-error" : "is-success"}" role="${voucherError ? "alert" : "status"}">${escapeHTML(voucherMessage)}</p>` : ""}${voucherInfoMarkup}${activeVoucherResult ? `<div class="checkout-summary-item checkout-voucher-discount"><span>Giảm giá · ${escapeHTML(activeVoucherResult.code)}</span><strong>−${formatPrice(discountAmount)}</strong></div>` : ""}${checkoutConfig?.voucher_available === true ? availableVoucherMarkup : `<p class="checkout-shipping-note">Danh sách Voucher sẽ hiển thị khi Backend đã kích hoạt dữ liệu Voucher. Mã nhập vào vẫn được gửi đến Backend để xác minh.</p>`}</div>`;
+    const voucherControlMarkup = hasComboItems()
+      ? `<p class="checkout-shipping-note" role="status">Combo không áp dụng Voucher; không cộng dồn giảm giá Combo và Voucher.</p>`
+      : `<div class="checkout-voucher-control"><label for="checkout-voucher-code">Mã giảm giá</label><div><input id="checkout-voucher-code" name="voucher-code" maxlength="40" autocomplete="off" value="${escapeHTML(voucherCode)}" placeholder="Nhập mã giảm giá" ${isValidatingVoucher || isSubmitting ? "disabled" : ""} /><button class="checkout-voucher-button" type="button" data-voucher-validate ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>${isValidatingVoucher ? "ĐANG KIỂM TRA..." : "ÁP DỤNG"}</button>${activeVoucherResult ? `<button class="checkout-voucher-button checkout-voucher-remove" type="button" data-voucher-remove ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>GỠ MÃ</button>` : ""}</div>${voucherMessage ? `<p class="checkout-voucher-message ${voucherError ? "is-error" : "is-success"}" role="${voucherError ? "alert" : "status"}">${escapeHTML(voucherMessage)}</p>` : ""}${voucherInfoMarkup}${activeVoucherResult ? `<div class="checkout-summary-item checkout-voucher-discount"><span>Giảm giá · ${escapeHTML(activeVoucherResult.code)}</span><strong>−${formatPrice(discountAmount)}</strong></div>` : ""}${checkoutConfig?.voucher_available === true ? availableVoucherMarkup : `<p class="checkout-shipping-note">Hiện chưa có mã giảm giá khả dụng.</p>`}</div>`;
 
     root.innerHTML = `${validationError || requestError ? `<div class="checkout-top-row-alert checkout-alert-error" role="alert"><p>${escapeHTML(validationError || requestError)}</p></div>` : ""}<div class="checkout-layout"><div class="checkout-detail">
       <section class="checkout-frame"><div class="checkout-frame-heading"><span class="checkout-buoc">01</span><div><h2>Thông tin nhận hàng</h2><p>${auth ? "Chọn địa chỉ đã lưu hoặc đăng nhập để tiếp tục." : "Nhập thông tin để đặt hàng không cần tài khoản."}</p></div></div>${hienThiKhuVucDiaChi()}${hienThiChonVungVanChuyen()}</section>
@@ -346,14 +403,14 @@ export async function mountCheckout() {
         addressState = "guest";
         addressError =
           "Phiên tài khoản đã hết hạn. Bạn có thể đăng nhập lại hoặc tiếp tục đặt hàng với thông tin nhận hàng mới.";
-        cart = readCart();
+        cart = readCart().filter((item) => item?.item_type !== "combo" && !item?.combo_id);
         updateCartTotal();
         selectedId = "";
       } else {
         addressState = "error";
         addressError =
           error.name === "TimeoutError"
-            ? "Máy chủ không phản hồi khi tải địa chỉ nhận hàng. Vui lòng thử lại."
+            ? "Không thể tải địa chỉ nhận hàng. Vui lòng thử lại."
             : error.message || "Không thể tải địa chỉ nhận hàng.";
       }
     }
@@ -362,6 +419,14 @@ export async function mountCheckout() {
 
   async function validateVoucherCode(code, { quiet = false } = {}) {
     if (isValidatingVoucher || isSubmitting) return false;
+    if (hasComboItems()) {
+      voucherResult = null;
+      voucherCartSignature = "";
+      voucherMessage = "Combo không áp dụng Voucher trong phiên bản này.";
+      voucherError = true;
+      hienThiTrangThanhToan();
+      return false;
+    }
     const normalizedCode = String(code || "").trim();
     if (!normalizedCode) {
       voucherMessage = "Vui lòng nhập mã giảm giá.";
@@ -379,7 +444,11 @@ export async function mountCheckout() {
     voucherCode = normalizedCode;
     hienThiTrangThanhToan();
     try {
-      const items = cart.map((item) => ({ product_id: Number(item._id ?? item.id), quantity: Number(item.quantity) }));
+      const items = cart.map((item) => ({
+        product_id: Number(item.product_id ?? item._id ?? item.id),
+        ...(item.variant_id ? { variant_id: Number(item.variant_id) } : {}),
+        quantity: Number(item.quantity),
+      }));
       const authAtRequest = readAuthSession();
       const headers = authAtRequest?.token ? { Authorization: `Bearer ${authAtRequest.token}` } : {};
       const result = await apiRequest("/vouchers/validate", {
@@ -426,7 +495,7 @@ export async function mountCheckout() {
   window.addEventListener("anh-nguyet-cart-cap-nhat", () => {
     const previousSignature = currentCartSignature();
     const revalidateCode = (voucherResult || isValidatingVoucher) && voucherCode ? voucherCode : "";
-    cart = readCart();
+    cart = readCart().filter((item) => item?.item_type !== "combo" && !item?.combo_id);
     const changed = previousSignature !== currentCartSignature();
     updateCartTotal();
     if (!cart.length || createdOrder) {
@@ -516,7 +585,7 @@ export async function mountCheckout() {
       if ((auth?.user?.id ?? null) !== (currentAuth?.user?.id ?? null)) {
         auth = currentAuth;
         await loadCart();
-        cart = readCart();
+        cart = readCart().filter((item) => item?.item_type !== "combo" && !item?.combo_id);
         updateCartTotal();
         selectedId = "";
         if (auth) await taiDanhSachDiaChi();
@@ -527,7 +596,7 @@ export async function mountCheckout() {
         hienThiTrangThanhToan();
         return;
       }
-      const currentCart = readCart();
+      const currentCart = readCart().filter((item) => item?.item_type !== "combo" && !item?.combo_id);
       cart = currentCart;
       updateCartTotal();
       if (!currentCart.length) {
@@ -586,7 +655,34 @@ export async function mountCheckout() {
 
       const items = [];
       for (const [index, item] of currentCart.entries()) {
-        const productId = Number(item._id ?? item.id);
+        if (item.price_changed || item.requires_reselection || item.unavailable) {
+          validationError = `Dòng hàng thứ ${index + 1} cần được cập nhật hoặc xác nhận trước khi thanh toán.`;
+          hienThiTrangThanhToan();
+          return;
+        }
+        if (item.item_type === "combo" || item.combo_id) {
+          const bundleQuantity = Number(item.bundle_quantity);
+          if (!Number.isSafeInteger(bundleQuantity) || bundleQuantity < 1 ||
+              !Number.isSafeInteger(Number(item.combo_id)) ||
+              !Number.isSafeInteger(Number(item.combo_revision_id))) {
+            validationError = `Cấu hình Combo thứ ${index + 1} không hợp lệ.`;
+            hienThiTrangThanhToan();
+            return;
+          }
+          items.push({
+            item_type: "combo",
+            combo_id: Number(item.combo_id),
+            combo_revision_id: Number(item.combo_revision_id),
+            bundle_quantity: bundleQuantity,
+            price_snapshot: item.price,
+            components: (item.components || []).map((component) => ({
+              variant_id: Number(component.variant_id),
+              quantity_per_bundle: Number(component.quantity_per_bundle),
+            })),
+          });
+          continue;
+        }
+        const productId = Number(item.product_id ?? item._id ?? item.id);
         const quantity = Number(item.quantity);
         if (
           !Number.isSafeInteger(productId) ||
@@ -598,7 +694,15 @@ export async function mountCheckout() {
           hienThiTrangThanhToan();
           return;
         }
-        items.push({ product_id: productId, quantity });
+        items.push({
+          product_id: productId,
+          ...(item.variant_id ? { variant_id: Number(item.variant_id) } : {}),
+          ...(item.price_snapshot !== undefined ? { price_snapshot: item.price_snapshot } : {}),
+          ...(item.price_confirmation_token
+            ? { price_confirmation_token: item.price_confirmation_token }
+            : {}),
+          quantity,
+        });
       }
 
       isSubmitting = true;
@@ -625,6 +729,7 @@ export async function mountCheckout() {
         };
         if (authForOrder?.token)
           headers.Authorization = `Bearer ${authForOrder.token}`;
+        // Gửi yêu cầu COD kèm Idempotency-Key để mạng retry không tạo đơn trùng.
         const response = await fetch(`${API_BASE_URL}/orders`, {
           method: "POST",
           headers,
@@ -636,7 +741,7 @@ export async function mountCheckout() {
         try {
           result = await response.json();
         } catch {
-          throw new Error("Máy chủ trả về phản hồi đặt hàng không hợp lệ.");
+          throw new Error("Phản hồi đặt hàng không hợp lệ.");
         }
 
         if (response.status === 401) {
@@ -650,7 +755,7 @@ export async function mountCheckout() {
           addressState = "guest";
           addressError =
             "Phiên đăng nhập đã hết hạn. Giỏ hàng tài khoản được giữ riêng; hãy tải lại trang để tiếp tục với giỏ hàng khách.";
-          cart = readCart();
+          cart = readCart().filter((item) => item?.item_type !== "combo" && !item?.combo_id);
           updateCartTotal();
         }
         if (!response.ok || result?.success !== true) {
@@ -664,7 +769,7 @@ export async function mountCheckout() {
           String(result.data.id).trim() === ""
         ) {
           throw new Error(
-            "Máy chủ chưa trả mã đơn hàng; giỏ hàng vẫn được giữ nguyên.",
+            "Chưa nhận được mã đơn hàng; giỏ hàng vẫn được giữ nguyên.",
           );
         }
 
@@ -677,7 +782,7 @@ export async function mountCheckout() {
       } catch (error) {
         requestError =
           error.name === "TimeoutError"
-            ? "Máy chủ phản hồi quá thời gian. Giỏ hàng vẫn được giữ; bạn có thể thử lại an toàn."
+            ? "Yêu cầu quá thời gian. Giỏ hàng vẫn được giữ; bạn có thể thử lại."
             : error instanceof TypeError
             ? "Không thể kết nối máy chủ. Giỏ hàng của bạn vẫn được giữ nguyên."
             : error.message ||
@@ -698,13 +803,13 @@ export async function mountCheckout() {
     if (!Array.isArray(checkoutConfig?.payment_methods) || !checkoutConfig.payment_methods.includes("cod")) {
       throw new Error("Backend chưa bật phương thức COD.");
     }
-    if (!Array.isArray(checkoutConfig.shipping_regions)) throw new Error("Máy chủ trả về danh sách khu vực giao hàng không hợp lệ.");
-    if (checkoutConfig.shipping_regions.some((region) => !region || typeof region.region_code !== "string" || typeof region.region_name !== "string" || !Number.isFinite(Number(region.fee)) || Number(region.fee) < 0)) throw new Error("Máy chủ trả về mức phí khu vực không hợp lệ.");
+    if (!Array.isArray(checkoutConfig.shipping_regions)) throw new Error("Không thể tải danh sách khu vực giao hàng.");
+    if (checkoutConfig.shipping_regions.some((region) => !region || typeof region.region_code !== "string" || typeof region.region_name !== "string" || !Number.isFinite(Number(region.fee)) || Number(region.fee) < 0)) throw new Error("Thông tin phí giao hàng không hợp lệ.");
   } catch (error) {
     checkoutConfig = null;
     checkoutConfigError =
       error.name === "TimeoutError"
-        ? "Máy chủ không phản hồi khi tải cấu hình thanh toán."
+        ? "Không thể tải cấu hình thanh toán."
         : error instanceof TypeError
           ? "Không thể kết nối máy chủ để tải cấu hình thanh toán."
           : error.message || "Không thể tải cấu hình thanh toán.";

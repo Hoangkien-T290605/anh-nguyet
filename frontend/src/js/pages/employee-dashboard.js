@@ -1,3 +1,4 @@
+// Trang tổng quan nhân viên: công việc theo quyền Employee và dữ liệu vận hành.
 import { apiRequest } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 

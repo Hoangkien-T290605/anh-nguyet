@@ -1,3 +1,4 @@
+// Trang đăng nhập Admin/Employee: xác thực tài khoản, JWT và chuyển hướng đúng cổng.
 import { apiRequest } from "../services/api.js";
 import { applyAdminTheme } from "../admin/shell.js";
 
@@ -53,7 +54,7 @@ export function mountAdminLogin(expectedRole = "admin") {
         }),
       });
       if (!login.token || !login.user) {
-        throw new Error("Máy chủ không trả thông tin phiên đăng nhập hợp lệ.");
+        throw new Error("Không thể xác nhận phiên đăng nhập.");
       }
 
       const verified = await apiRequest("/auth/me", {

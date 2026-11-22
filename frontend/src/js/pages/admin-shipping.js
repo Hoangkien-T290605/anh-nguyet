@@ -1,3 +1,4 @@
+// Trang cấu hình vận chuyển: khu vực giao hàng và phí vận chuyển.
 import { apiRequest } from "../services/api.js";
 import { escapeHTML, formatPrice } from "../components/product-card.js";
 

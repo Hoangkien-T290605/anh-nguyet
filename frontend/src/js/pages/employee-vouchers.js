@@ -1,3 +1,4 @@
+// Cổng nhân viên tra cứu Voucher và điều kiện áp dụng.
 import { apiRequest } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 

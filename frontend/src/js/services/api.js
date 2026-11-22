@@ -1,4 +1,4 @@
-// Chuẩn hóa địa chỉ gốc để mọi yêu cầu dùng chung một cấu hình API.
+// Dịch vụ gọi API dùng chung: chuẩn hóa origin, bearer token và các lỗi phản hồi.
 const API_ORIGIN = (
   globalThis.ANH_NGUYET_CONFIG?.apiBaseUrl || "http://localhost:5000"
 ).replace(/\/+$/, "");
@@ -77,7 +77,7 @@ export async function apiRequest(path, options = {}) {
   } catch (cause) {
     const error = new Error(
       cause?.name === "TimeoutError" || cause?.name === "AbortError"
-        ? "Máy chủ không phản hồi trong thời gian chờ. Vui lòng thử lại."
+        ? "Kết nối chậm hơn dự kiến. Vui lòng thử lại."
         : "Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối và thử lại.",
     );
     error.name = cause?.name || "NetworkError";
@@ -91,8 +91,8 @@ export async function apiRequest(path, options = {}) {
     if (response.status === 401) clearExpiredSession(options);
     const error = new Error(
       response.ok
-        ? "Backend trả về dữ liệu không hợp lệ."
-        : `Backend trả về phản hồi không phải JSON (HTTP ${response.status}).`,
+        ? "Dữ liệu trả về không hợp lệ."
+        : "Dữ liệu phản hồi không hợp lệ.",
     );
     error.status = response.status;
     if (response.status === 401) error.status = 401;
@@ -101,8 +101,9 @@ export async function apiRequest(path, options = {}) {
 
   if (!response.ok || result?.success === false) {
     if (response.status === 401) clearExpiredSession(options);
-    const error = new Error(result?.message || `Yêu cầu thất bại (${response.status}).`);
+    const error = new Error(result?.message || "Yêu cầu không thể hoàn tất.");
     error.status = response.status;
+    error.code = result?.code;
     throw error;
   }
 

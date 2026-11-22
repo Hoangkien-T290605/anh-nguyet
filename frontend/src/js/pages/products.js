@@ -86,14 +86,14 @@ export function filterProducts(products, state) {
         String(item.category || "") === state.category) &&
       (state.subcategory === "Tất cả" ||
         getSubcategory(item) === state.subcategory) &&
-      (!state.price || matchesPriceRange(item.price, state.price)) &&
+      (!state.price || matchesPriceRange(item.starting_price ?? item.price, state.price)) &&
       matchesName(item)
     );
   });
   if (state.sort === "gia-asc")
-    visible.sort((a, b) => Number(a.price) - Number(b.price));
+    visible.sort((a, b) => Number(a.starting_price ?? a.price) - Number(b.starting_price ?? b.price));
   if (state.sort === "gia-desc")
-    visible.sort((a, b) => Number(b.price) - Number(a.price));
+    visible.sort((a, b) => Number(b.starting_price ?? b.price) - Number(a.starting_price ?? a.price));
   if (state.sort === "name-asc")
     visible.sort((a, b) =>
       String(a.name || "").localeCompare(String(b.name || ""), "vi"),
@@ -274,8 +274,18 @@ export async function mountProducts() {
         (item) => String(item._id ?? item.id) === button.dataset.addCart,
       );
       if (!product) return;
+      if (Number(product.variant_count) > 1) {
+        window.location.href = `product-detail.html?id=${encodeURIComponent(button.dataset.addCart)}`;
+        return;
+      }
       try {
-        addToCart(product);
+        addToCart({
+          ...product,
+          ...(product.default_variant_id ? { variant_id: product.default_variant_id } : {}),
+          ...(product.default_variant_id ? { is_default_variant: true, stock: product.default_variant_stock } : {}),
+          price: product.starting_price ?? product.price,
+          ...(product.default_variant_id ? { price_snapshot: product.starting_price ?? product.price } : {}),
+        });
         const toast = document.getElementById("page-toast-notification");
         toast.textContent = `Đã thêm "${product.name}" vào giỏ hàng.`;
         toast.hidden = false;

@@ -1,3 +1,4 @@
+// Trang quản lý sản phẩm: CRUD, gallery, thuộc tính động và CATALOG Variant.
 import { API_BASE_URL, apiRequest, getProductImageUrl } from "../services/api.js";
 import { escapeHTML, formatPrice } from "../components/product-card.js";
 
@@ -115,6 +116,13 @@ export async function mountAdminProducts() {
   const pagination = document.querySelector("[data-products-pagination]");
   const dialog = document.querySelector("[data-product-dialog]");
   const form = document.querySelector("[data-product-form]");
+  const variantDialog = document.querySelector("[data-variant-dialog]");
+  const variantRows = document.querySelector("[data-variant-rows]");
+  const variantMessage = document.querySelector("[data-variant-message]");
+  const optionGroupsNode = document.querySelector("[data-option-groups]");
+  const optionForm = document.querySelector("[data-option-form]");
+  const variantForm = document.querySelector("[data-variant-form]");
+  const variantOptionFields = document.querySelector("[data-variant-option-fields]");
   const formMessage = document.querySelector("[data-product-form-message]");
   const saveButton = document.querySelector("[data-product-save]");
   const galleryFileInput = document.querySelector("[data-product-gallery-files]");
@@ -145,6 +153,11 @@ export async function mountAdminProducts() {
   let originalCoverPath = "";
   let currentGallery = [];
   let galleryBusy = false;
+  let selectedVariantProduct = null;
+  let optionGroups = [];
+  let variantGallery = [];
+  let variantGalleryError = "";
+  let variantGalleryLoading = false;
 
   function showMessage(text, isError = false) {
     message.textContent = text;
@@ -165,10 +178,11 @@ export async function mountAdminProducts() {
         normalizeText(product.category).includes(query) ||
         normalizeText(productId).includes(query);
       const matchesCategory = !category || product.category === category;
+      const active = product.active !== false && product.active !== 0;
       const matchesState =
         state === "all" ||
-        (state === "active" && product.active !== false && product.active !== 0) ||
-        (state === "inactive" && (product.active === false || product.active === 0));
+        (state === "active" && active) ||
+        (state === "inactive" && !active);
       return matchesQuery && matchesCategory && matchesState;
     });
   }
@@ -233,11 +247,11 @@ export async function mountAdminProducts() {
         <td><div class="admin-product-table-image"><span data-admin-product-image-empty ${image ? "hidden" : ""}>❋</span>${image ? `<img src="${escapeHTML(image)}" alt="${escapeHTML(product.name || "Sản phẩm")}" loading="lazy" data-admin-product-image />` : ""}</div></td>
         <td class="admin-product-id">#${escapeHTML(id)}</td>
         <td><strong class="admin-product-name">${escapeHTML(product.name || "(Chưa có tên)")}</strong><small class="admin-product-description">${escapeHTML(product.description || "")}</small></td>
-        <td>${escapeHTML(product.category || "—")}</td>
-        <td class="admin-product-price">${formatPrice(product.price)}</td>
+        <td><span class="admin-product-type-badge">Sản phẩm</span> ${escapeHTML(product.category || "—")}</td>
+        <td class="admin-product-price">${Number(product.variant_count) > 0 ? "Từ " : ""}${formatPrice(product.starting_price ?? product.price)}</td>
         <td>${Number.isFinite(Number(product.stock)) ? Number(product.stock) : "—"}</td>
         <td><span class="admin-product-status ${active ? "is-active" : "is-inactive"}">${active ? "Đang kinh doanh" : "Ngừng kinh doanh"}</span>${product.featured ? '<small class="admin-product-featured">Nổi bật</small>' : ""}</td>
-        <td><div class="admin-product-actions"><button type="button" data-edit-product="${escapeHTML(id)}" ${busy || deleting ? "disabled" : ""}>Sửa</button><button type="button" class="${active ? "is-danger" : ""}" data-toggle-product="${escapeHTML(id)}" ${busy || deleting ? "disabled" : ""}>${busy ? "Đang lưu..." : active ? "Ngừng kinh doanh" : "Kích hoạt"}</button><button type="button" class="is-danger" data-delete-product="${escapeHTML(id)}" ${busy || deleting ? "disabled" : ""}>${deleting ? "Đang xóa..." : "Xóa"}</button></div></td>
+        <td><div class="admin-product-actions"><button type="button" data-edit-product="${escapeHTML(id)}" ${busy || deleting ? "disabled" : ""}>Sửa</button><button type="button" data-manage-variants="${escapeHTML(id)}" ${busy || deleting ? "disabled" : ""}>Phiên bản</button><button type="button" class="${active ? "is-danger" : ""}" data-toggle-product="${escapeHTML(id)}" ${busy || deleting ? "disabled" : ""}>${busy ? "Đang lưu..." : active ? "Ngừng kinh doanh" : "Kích hoạt"}</button><button type="button" class="is-danger" data-delete-product="${escapeHTML(id)}" ${busy || deleting ? "disabled" : ""}>${deleting ? "Đang xóa..." : "Xóa"}</button></div></td>
       </tr>`;
     }).join("");
     bindImageFallbacks();
@@ -253,7 +267,7 @@ export async function mountAdminProducts() {
         headers: { Authorization: `Bearer ${session.token}` },
       });
       if (!Array.isArray(result.data)) {
-        throw new Error("Máy chủ trả về danh sách sản phẩm không hợp lệ.");
+        throw new Error("Không thể tải danh sách sản phẩm.");
       }
       const seen = new Set();
       products = result.data.filter((product) => {
@@ -381,7 +395,11 @@ export async function mountAdminProducts() {
     form.elements.id.value = product ? getProductId(product) : "";
     form.elements.name.value = product?.name || "";
     form.elements.category.value = product?.category || "";
-    form.elements.price.value = product?.price ?? "";
+    form.elements.price.value = product?.starting_price ?? product?.price ?? "";
+    form.elements.price.disabled = Boolean(product && product.variant_count !== undefined);
+    form.elements.price.title = form.elements.price.disabled
+      ? "Cập nhật giá trong Quản lý phiên bản."
+      : "";
     form.elements.stock.value = product?.stock ?? 0;
     form.elements.description.value = product?.description || "";
     form.elements.image.value = product?.image || "";
@@ -435,12 +453,14 @@ export async function mountAdminProducts() {
       name: form.elements.name.value.trim(),
       description: form.elements.description.value,
       category: form.elements.category.value.trim(),
-      price,
       image: form.elements.image.value.trim(),
       active: form.elements.active.checked,
       featured: form.elements.featured.checked,
     };
     const currentProduct = id ? products.find((product) => getProductId(product) === id) : null;
+    if (!currentProduct || currentProduct.variant_count === undefined) {
+      payload.price = price;
+    }
     if (Object.keys(detailResult.details).length || currentProduct?.product_details) {
       payload.product_details = detailResult.details;
     }
@@ -476,12 +496,19 @@ export async function mountAdminProducts() {
         headers: { Authorization: `Bearer ${session.token}` },
         body,
       });
-      if (!result.data) throw new Error("Máy chủ chưa xác nhận sản phẩm đã được lưu.");
+      if (!result.data) throw new Error("Không thể xác nhận sản phẩm đã được lưu.");
       savedSuccessfully = true;
       const savedId = getProductId(result.data);
       form.elements.id.value = savedId;
       if (id) {
-        products = products.map((product) => getProductId(product) === id ? result.data : product);
+        products = products.map((product) => getProductId(product) === id
+          ? {
+            ...result.data,
+            variant_count: product.variant_count,
+            starting_price: product.starting_price,
+            default_variant_id: product.default_variant_id,
+          }
+          : product);
       } else {
         products = [result.data, ...products];
       }
@@ -520,6 +547,278 @@ export async function mountAdminProducts() {
     }
   }
 
+  function showVariantMessage(text, isError = false) {
+    variantMessage.textContent = text;
+    variantMessage.classList.toggle("is-error", isError);
+    variantMessage.setAttribute("role", isError ? "alert" : "status");
+  }
+
+  function renderOptionGroups() {
+    optionGroupsNode.innerHTML = optionGroups.length
+      ? `<ul>${optionGroups.map((group) => `<li><strong>${escapeHTML(group.name)}</strong>${group.is_required ? " · Bắt buộc" : ""}: ${group.values.map((value) => escapeHTML(value.value)).join(", ")}</li>`).join("")}</ul>`
+      : "<p>Chưa cấu hình nhóm thuộc tính. Có thể tạo Variant không có thuộc tính.</p>";
+    variantOptionFields.innerHTML = optionGroups.map((group) => `
+      <label>${escapeHTML(group.name)}${group.is_required ? " *" : ""}
+        <select data-variant-option="${escapeHTML(group.id)}" ${group.is_required ? "required" : ""}>
+          <option value="">Không chọn</option>
+          ${group.values.filter((value) => value.is_active).map((value) => `<option value="${escapeHTML(value.id)}">${escapeHTML(value.value)}</option>`).join("")}
+        </select>
+      </label>`).join("");
+  }
+
+  function renderVariants(variants) {
+    variantRows.innerHTML = variants.length
+      ? variants.map((variant) => {
+        const options = Array.isArray(variant.options)
+          ? variant.options.map((option) => `${option.name}: ${option.value}`).join(" · ")
+          : "";
+        const selectedImage = variant.image || "";
+        const imageOptions = [
+          `<option value="" ${!selectedImage ? "selected" : ""}>Dùng ảnh chính</option>`,
+          ...variantGallery.map((image) => {
+            const url = image.image_url || image.url;
+            return `<option value="${escapeHTML(url)}" ${selectedImage === url ? "selected" : ""}>${escapeHTML(image.file_name ? `Ảnh sản phẩm ${image.id ?? ""}` : "Ảnh hiện tại")}</option>`;
+          }),
+        ].join("");
+        const preview = getProductImageUrl(selectedImage);
+        return `<tr data-update-variant="${escapeHTML(variant.id)}">
+          <td>${preview ? `<img class="admin-catalog-table-image" src="${escapeHTML(preview)}" alt="Ảnh đại diện Variant" loading="lazy">` : '<span>Ảnh chính</span>'}</td>
+          <td><input aria-label="SKU" data-variant-sku value="${escapeHTML(variant.sku)}" maxlength="100" required /></td>
+          <td>${escapeHTML(options || "Không có thuộc tính")}</td>
+          <td><input aria-label="Giá" data-variant-price type="number" min="0" step="0.01" value="${Number(variant.price)}" required /></td>
+          <td>${Number(variant.stock).toLocaleString("vi-VN")}</td>
+          <td><label><input data-variant-default type="checkbox" ${variant.is_default ? "checked" : ""} /> Có</label></td>
+          <td><label><input data-variant-active type="checkbox" ${variant.is_active ? "checked" : ""} /> Đang bán</label></td>
+          <td><select aria-label="Ảnh đại diện Variant" data-variant-image>${imageOptions}</select><button class="admin-secondary-button" type="button" data-save-variant="${escapeHTML(variant.id)}">Lưu</button></td>
+        </tr>`;
+      }).join("")
+      : '<tr><td colspan="8">Chưa có phiên bản.</td></tr>';
+  }
+
+  // Ghép ảnh bìa và toàn bộ ảnh gallery thành danh sách thumbnail; loại trùng theo URL chuẩn hóa.
+  function syncVariantImageGallery() {
+    const grid = document.querySelector("[data-variant-image-grid]");
+    const valueInput = document.querySelector("[data-variant-image-value]");
+    if (!grid || !valueInput) return;
+    const selectedUrl = valueInput.value;
+    const normalizedSelectedUrl = getProductImageUrl(selectedUrl);
+    const product = selectedVariantProduct
+      ? products.find((item) => getProductId(item) === selectedVariantProduct.id)
+      : null;
+    const coverUrl = product?.image || "";
+    const items = [];
+    if (coverUrl) items.push({ raw: coverUrl, normalized: getProductImageUrl(coverUrl), label: "Ảnh bìa" });
+    const normalizedCover = getProductImageUrl(coverUrl);
+    const seen = new Set(normalizedCover ? [normalizedCover] : []);
+    variantGallery.forEach((image) => {
+      const raw = image.image_url || image.url || image.src || image.path || image.location;
+      if (typeof raw !== "string" || !raw.trim()) return;
+      const normalized = getProductImageUrl(raw);
+      if (!normalized || seen.has(normalized)) return;
+      seen.add(normalized);
+      items.push({ raw, normalized, label: `Ảnh tham khảo ${items.length - (coverUrl ? 1 : 0) + 1}` });
+    });
+    if (variantGalleryError) {
+      grid.innerHTML = `<p class="admin-catalog-image-empty is-error" role="alert">${escapeHTML(variantGalleryError)}</p>`;
+    } else if (items.length) {
+      grid.innerHTML = items.map((item) => {
+        const isSelected = Boolean(normalizedSelectedUrl && normalizedSelectedUrl === item.normalized);
+        return `<button type="button" class="admin-catalog-image-option ${isSelected ? "is-selected" : ""}" data-variant-image-choice="${escapeHTML(item.raw)}" aria-pressed="${isSelected}">
+          <img src="${escapeHTML(item.normalized)}" alt="${escapeHTML(item.label)}" loading="lazy">
+          <span>${escapeHTML(item.label)}</span>
+        </button>`;
+      }).join("");
+    } else if (variantGalleryLoading) {
+      grid.innerHTML = '<p class="admin-catalog-image-empty" role="status">Đang tải thư viện ảnh sản phẩm...</p>';
+    } else {
+      grid.innerHTML = '<p class="admin-catalog-image-empty">Sản phẩm chưa có ảnh trong thư viện. Hãy thêm ảnh tại phần Chi tiết sản phẩm trong biểu mẫu quản lý sản phẩm.</p>';
+    }
+    renderVariantImagePreview();
+  }
+
+  function renderVariantImagePreview() {
+    const valueInput = document.querySelector("[data-variant-image-value]");
+    const useMain = document.querySelector("[data-variant-use-main-checkbox]");
+    const preview = document.querySelector("[data-variant-image-preview-img]");
+    const empty = document.querySelector("[data-variant-image-preview-empty]");
+    if (!valueInput || !useMain || !preview || !empty) return;
+    const product = selectedVariantProduct
+      ? products.find((item) => getProductId(item) === selectedVariantProduct.id)
+      : null;
+    const fallbackUrl = getProductImageUrl(product?.image);
+    const url = useMain.checked ? fallbackUrl : getProductImageUrl(valueInput.value) || fallbackUrl;
+    preview.hidden = !url;
+    empty.hidden = Boolean(url);
+    if (url) preview.src = url;
+  }
+
+  async function loadVariantGallery() {
+    if (!selectedVariantProduct) return;
+    variantGalleryLoading = true;
+    syncVariantImageGallery();
+    try {
+      const galleryResult = await apiRequest(`/products/${encodeURIComponent(selectedVariantProduct.id)}/images`, {
+        signal: AbortSignal.timeout(12000),
+      });
+      if (galleryResult?.success === false || !Array.isArray(galleryResult?.data)) {
+        throw new Error("Dữ liệu thư viện ảnh sản phẩm không hợp lệ.");
+      }
+      variantGallery = galleryResult.data;
+      variantGalleryError = "";
+    } catch (galleryError) {
+      variantGallery = [];
+      variantGalleryError = galleryError.message || "Không thể tải thư viện ảnh của sản phẩm.";
+    }
+    variantGalleryLoading = false;
+    syncVariantImageGallery();
+  }
+
+  async function loadVariantManager() {
+    if (!selectedVariantProduct) return;
+    showVariantMessage("Đang tải phiên bản và nhóm thuộc tính...");
+    variantGallery = [];
+    variantGalleryError = "";
+    variantGalleryLoading = true;
+    syncVariantImageGallery();
+    void loadVariantGallery();
+    try {
+      const [variantResult, optionResult] = await Promise.all([
+        apiRequest(`/admin/products/${encodeURIComponent(selectedVariantProduct.id)}/variants`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }),
+        apiRequest(`/admin/products/${encodeURIComponent(selectedVariantProduct.id)}/options`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }),
+      ]);
+      const variants = Array.isArray(variantResult.data) ? variantResult.data : [];
+      optionGroups = Array.isArray(optionResult.data) ? optionResult.data : [];
+      syncVariantImageGallery();
+      renderVariants(variants);
+      renderOptionGroups();
+      showVariantMessage(`${variants.length} phiên bản · Tồn kho chỉ được điều chỉnh trong trang Quản lý tồn kho.`);
+    } catch (error) {
+      showVariantMessage(error.message || "Không thể tải cấu hình phiên bản.", true);
+      if (error.status === 401) {
+        window.location.replace("admin-login.html?session=expired&returnTo=admin-products.html");
+      }
+    }
+  }
+
+  async function openVariantManager(product) {
+    selectedVariantProduct = { id: getProductId(product), name: product.name };
+    document.querySelector("[data-variant-title]").textContent = `Phiên bản · ${product.name}`;
+    document.querySelector("[data-variant-product-name]").textContent = product.name;
+    const useMain = document.querySelector("[data-variant-use-main-checkbox]");
+    const imageValue = document.querySelector("[data-variant-image-value]");
+    const grid = document.querySelector("[data-variant-image-grid]");
+    if (useMain) useMain.checked = true;
+    if (imageValue) imageValue.value = "";
+    variantGallery = [];
+    variantGalleryError = "";
+    variantGalleryLoading = true;
+    if (grid) grid.innerHTML = '<p class="admin-catalog-image-empty" role="status">Đang tải thư viện ảnh sản phẩm...</p>';
+    syncVariantImageGallery();
+    variantDialog.showModal();
+    await loadVariantManager();
+  }
+
+  async function saveOptionGroup(event) {
+    event.preventDefault();
+    if (!selectedVariantProduct || !optionForm.reportValidity()) return;
+    const values = optionForm.elements.values.value
+      .split(/\r?\n/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (!values.length || new Set(values.map((value) => value.toLocaleLowerCase("vi"))).size !== values.length) {
+      showVariantMessage("Nhập các giá trị khác nhau, mỗi dòng một giá trị.", true);
+      return;
+    }
+    try {
+      await apiRequest(`/admin/products/${encodeURIComponent(selectedVariantProduct.id)}/options`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.token}` },
+        body: JSON.stringify({
+          name: optionForm.elements.name.value.trim(),
+          is_required: optionForm.elements.is_required.checked,
+          data_type: optionForm.elements.data_type.value,
+          unit: optionForm.elements.unit.value.trim() || null,
+          is_variant_option: optionForm.elements.is_variant_option.checked,
+          is_filterable: optionForm.elements.is_filterable.checked,
+          values,
+        }),
+      });
+      optionForm.reset();
+      await loadVariantManager();
+    } catch (error) {
+      showVariantMessage(error.message || "Không thể tạo nhóm thuộc tính.", true);
+    }
+  }
+
+  async function saveNewVariant(event) {
+    event.preventDefault();
+    if (!selectedVariantProduct || !variantForm.reportValidity()) return;
+    const optionValueIds = [...variantOptionFields.querySelectorAll("[data-variant-option]")]
+      .map((select) => select.value)
+      .filter(Boolean)
+      .map(Number);
+    try {
+      await apiRequest(`/admin/products/${encodeURIComponent(selectedVariantProduct.id)}/variants`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.token}` },
+        body: JSON.stringify({
+          sku: variantForm.elements.sku.value.trim(),
+          price: Number(variantForm.elements.price.value),
+          image: variantForm.elements.use_main_image.checked
+            ? null
+            : (variantForm.elements.image.value.trim() || null),
+          is_default: variantForm.elements.is_default.checked,
+          is_active: true,
+          option_value_ids: optionValueIds,
+        }),
+      });
+      variantForm.reset();
+      variantForm.elements.use_main_image.checked = true;
+      variantForm.elements.image.value = "";
+      syncVariantImageGallery();
+      await loadVariantManager();
+      await loadProducts();
+    } catch (error) {
+      showVariantMessage(error.message || "Không thể tạo phiên bản.", true);
+    }
+  }
+
+  async function updateVariant(event) {
+    const button = event.target.closest("[data-save-variant]");
+    const variantRow = button?.closest("[data-update-variant]");
+    if (!button || !variantRow) return;
+    const sku = variantRow.querySelector("[data-variant-sku]").value.trim();
+    const price = Number(variantRow.querySelector("[data-variant-price]").value);
+    if (!sku || !Number.isFinite(price) || price < 0) {
+      showVariantMessage("SKU và giá phiên bản không hợp lệ.", true);
+      return;
+    }
+    try {
+      button.disabled = true;
+      await apiRequest(`/admin/variants/${encodeURIComponent(variantRow.dataset.updateVariant)}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${session.token}` },
+        body: JSON.stringify({
+          sku,
+          price,
+          image: variantRow.querySelector("[data-variant-image]")?.value || null,
+          is_default: variantRow.querySelector("[data-variant-default]").checked,
+          is_active: variantRow.querySelector("[data-variant-active]").checked,
+        }),
+      });
+      await loadVariantManager();
+      await loadProducts();
+    } catch (error) {
+      showVariantMessage(error.message || "Không thể cập nhật phiên bản.", true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function toggleAvailability(button) {
     const id = button.dataset.toggleProduct;
     const product = products.find((item) => getProductId(item) === id);
@@ -536,7 +835,7 @@ export async function mountAdminProducts() {
         headers: { Authorization: `Bearer ${session.token}` },
         body: JSON.stringify({ active: !isActive }),
       });
-      if (!result.data) throw new Error("Máy chủ chưa xác nhận trạng thái sản phẩm.");
+      if (!result.data) throw new Error("Không thể xác nhận thay đổi trạng thái.");
       products = products.map((item) => getProductId(item) === id ? result.data : item);
       render();
       showMessage(isActive ? "Đã ngừng kinh doanh sản phẩm." : "Đã kích hoạt sản phẩm.");
@@ -563,7 +862,7 @@ export async function mountAdminProducts() {
         method: "DELETE",
         headers: { Authorization: `Bearer ${session.token}` },
       });
-      if (result.success !== true) throw new Error("Máy chủ chưa xác nhận đã xóa sản phẩm.");
+      if (result.success !== true) throw new Error("Không thể xác nhận đã xóa sản phẩm.");
       products = products.filter((item) => getProductId(item) !== id);
       renderCategories();
       const pageCount = Math.max(1, Math.ceil(getFilteredProducts().length / PAGE_SIZE));
@@ -639,6 +938,33 @@ export async function mountAdminProducts() {
     });
   });
   document.querySelectorAll("[data-product-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
+  document.querySelectorAll("[data-variant-close]").forEach((button) => button.addEventListener("click", () => variantDialog.close()));
+  optionForm.addEventListener("submit", saveOptionGroup);
+  variantForm.addEventListener("submit", saveNewVariant);
+  document.querySelector("[data-variant-use-main-checkbox]")?.addEventListener("change", (event) => {
+    if (event.target.checked) document.querySelector("[data-variant-image-value]").value = "";
+    renderVariantImagePreview();
+  });
+  document.querySelector("[data-variant-use-main]")?.addEventListener("click", () => {
+    const checkbox = document.querySelector("[data-variant-use-main-checkbox]");
+    const valueInput = document.querySelector("[data-variant-image-value]");
+    if (checkbox) checkbox.checked = true;
+    if (valueInput) valueInput.value = "";
+    syncVariantImageGallery();
+  });
+  document.querySelector("[data-variant-image-grid]")?.addEventListener("click", (event) => {
+    const choice = event.target.closest("[data-variant-image-choice]");
+    if (!choice) return;
+    const valueInput = document.querySelector("[data-variant-image-value]");
+    const checkbox = document.querySelector("[data-variant-use-main-checkbox]");
+    if (valueInput) valueInput.value = choice.dataset.variantImageChoice;
+    if (checkbox) checkbox.checked = false;
+    syncVariantImageGallery();
+  });
+  variantRows.addEventListener("click", (event) => void updateVariant(event));
+  variantDialog.addEventListener("click", (event) => {
+    if (event.target === variantDialog) variantDialog.close();
+  });
   form.addEventListener("submit", saveProduct);
   dialog.addEventListener("close", () => {
     clearGalleryPreviews();
@@ -657,6 +983,12 @@ export async function mountAdminProducts() {
     render();
   });
   rowsNode.addEventListener("click", (event) => {
+    const variantsButton = event.target.closest("[data-manage-variants]");
+    if (variantsButton) {
+      const product = products.find((item) => getProductId(item) === variantsButton.dataset.manageVariants);
+      if (product) void openVariantManager(product);
+      return;
+    }
     const editButton = event.target.closest("[data-edit-product]");
     if (editButton) {
       const product = products.find((item) => getProductId(item) === editButton.dataset.editProduct);

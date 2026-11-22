@@ -14,6 +14,9 @@ const TEST_ARTIFACTS = path.join(__dirname, "..", ".test-artifacts", "voucher-mi
 const PRODUCTION_DATABASE = "anh_nguyet";
 const TRUSTED_SERVERS_PATH = path.join(__dirname, "voucher-migration-trusted-servers.json");
 const TEST_DATABASE_PATTERN = /^anh_nguyet_voucher_migration_test_\d{8}_[a-z0-9]+(?:_[a-z0-9]+)*$/;
+const VOUCHER_PRODUCTION_APPROVAL = "I_APPROVE_VOUCHER_SCHEMA_CHANGES";
+const VARIANT_015_PRODUCTION_APPROVAL = "I_APPROVE_VARIANT_015_SCHEMA_CHANGES";
+const VARIANT_COMBO_PRODUCTION_APPROVAL = "I_APPROVE_VARIANT_COMBO_MIGRATIONS";
 const VOUCHER_MIGRATIONS = new Map([
   ["004", "004_vouchers.sql"],
   ["005", "005_admin_categories_inventory.sql"],
@@ -26,6 +29,10 @@ const VOUCHER_MIGRATIONS = new Map([
   ["012", "012_shipping_regions_replacement.sql"],
   ["013", "013_align_official_voucher_utc_window.sql"],
   ["014", "014_employee_roles_and_accounts.sql"],
+  ["015", "015_product_variants.sql"],
+  ["016", "016_backfill_legacy_product_variants.sql"],
+  ["017", "017_dynamic_attributes.sql"],
+  ["018", "018_variant_cart_orders_inventory.sql"],
 ]);
 const APPROVED_MIGRATION_CHECKSUMS = new Map([
   ["000", "b78daeece6620f8c398e8770eec6d7ad91a60e4d10a19a2c246ff37716cb2c23"],
@@ -43,6 +50,10 @@ const APPROVED_MIGRATION_CHECKSUMS = new Map([
   ["012", "73593653ba7701271306b029063ac94ae37fa7220994061f3c8cd37b931eb393"],
   ["013", "99884e615f393298afea4738a602eb87016034a683a329b76bac21304f2db038"],
   ["014", "3642c1680bfee7ad7724f6e5f237c193bcf57de2d94b96cb31e5bd94ee04f52a"],
+  ["015", "0cee89ea9c2662b0f3404b7a4c760dd14a7c82bbb7b356f8d9c47ab6097afedf"],
+  ["016", "ddd019461de9cdd9e7771522be2dafa478ef31ad3eaee2ef4b41b748b0f883ff"],
+  ["017", "f7166559ed8cb7e1265cd91503e512367140b3dd3fe12930276466ffec8e7abc"],
+  ["018", "f7d35c22fc2adc76e9a3b9fc1cc52eac98e9e409a8ddd598df4e4e675c357e1d"],
 ]);
 const MIGRATION_DEPENDENCIES = new Map([
   ["004", []],
@@ -55,7 +66,15 @@ const MIGRATION_DEPENDENCIES = new Map([
   ["012", []],
   ["013", ["011"]],
   ["014", []],
+  ["015", ["014"]],
+  ["016", ["015"]],
+  ["017", ["005", "016"]],
+  ["018", ["017"]],
 ]);
+const VARIANT_COMBO_MIGRATIONS = new Set(["016", "017", "018"]);
+const DEFAULT_MIGRATIONS = [...VOUCHER_MIGRATIONS.keys()].filter(
+  (version) => version !== "015" && !VARIANT_COMBO_MIGRATIONS.has(version),
+);
 const BASELINE_KEY = "orders_000_contract_v1";
 const RECONCILE_APPROVALS = new Map([["005", "I_APPROVE_RECONCILE_005"]]);
 const INITIAL_INVENTORY_NOTE = "Ảnh chụp tồn đầu kỳ khi triển khai quản lý kho";
@@ -805,6 +824,21 @@ function assertForeignKey(meta, table, name, column, refTable, refColumn, rule, 
   }
 }
 
+function assertCompositeForeignKey(meta, table, name, columns, refTable, refColumns, rule, updateRule = "RESTRICT") {
+  const rows = meta.foreignKeys
+    .filter((row) => row.TABLE_NAME === table && row.CONSTRAINT_NAME === name)
+    .sort((left, right) => left.ORDINAL_POSITION - right.ORDINAL_POSITION);
+  if (rows.length !== columns.length || rows.some((row, index) =>
+    row.COLUMN_NAME !== columns[index] ||
+    row.REFERENCED_TABLE_NAME !== refTable ||
+    row.REFERENCED_COLUMN_NAME !== refColumns[index] ||
+    Number(row.POSITION_IN_UNIQUE_CONSTRAINT) !== index + 1 ||
+    row.DELETE_RULE !== rule ||
+    row.UPDATE_RULE !== updateRule)) {
+    fail(`Khóa ngoại ${table}.${name} thiếu hoặc sai cột/thứ tự/delete rule.`);
+  }
+}
+
 function normalizeCheckExpression(value) {
   let expression = String(value).toLowerCase()
     .replaceAll("`", "")
@@ -1094,9 +1128,325 @@ function assertEmployeeRoles014(meta) {
   ], "Foreign key Employee");
 }
 
-const validators = new Map([["004", assertVoucher004], ["005", assertAdminCategoriesInventory005], ["006", assertVoucher006], ["007", assertVoucher007], ["008", assertGallery008], ["010", assertProductDetails010], ["011", assertOfficialVouchers011], ["012", assertShippingRegions012], ["013", assertOfficialVouchers013], ["014", assertEmployeeRoles014]]);
+function assertProductVariants015(meta) {
+  const tables = [
+    "product_option_groups",
+    "product_option_values",
+    "product_variants",
+    "product_variant_option_values",
+  ];
+  for (const table of tables) assertTable(meta, table);
+
+  assertExactColumnNames(meta, "product_option_groups", [
+    "id", "product_id", "name", "is_required", "sort_order", "is_active", "created_at", "updated_at",
+  ], "015");
+  assertExactColumnNames(meta, "product_option_values", [
+    "id", "option_group_id", "product_id", "value", "sort_order", "is_active", "created_at", "updated_at",
+  ], "015");
+  assertExactColumnNames(meta, "product_variants", [
+    "id", "product_id", "sku", "price", "stock", "image", "combination_hash", "is_default",
+    "default_product_key", "is_active", "created_at", "updated_at",
+  ], "015");
+  assertExactColumnNames(meta, "product_variant_option_values", [
+    "variant_id", "option_value_id", "option_group_id", "product_id",
+  ], "015");
+  assertColumns(meta, [
+    ["product_option_groups", "id", "bigint unsigned", "NO", null, "auto_increment"],
+    ["product_option_groups", "product_id", "int unsigned", "NO", null, ""],
+    ["product_option_groups", "name", "varchar(100)", "NO", null, ""],
+    ["product_option_groups", "is_required", "tinyint(1)", "NO", null, ""],
+    ["product_option_groups", "sort_order", "int unsigned", "NO", "0", ""],
+    ["product_option_groups", "is_active", "tinyint(1)", "NO", "1", ""],
+    ["product_option_groups", "created_at", "timestamp", "NO", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED"],
+    ["product_option_groups", "updated_at", "timestamp", "NO", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"],
+    ["product_option_values", "id", "bigint unsigned", "NO", null, "auto_increment"],
+    ["product_option_values", "option_group_id", "bigint unsigned", "NO", null, ""],
+    ["product_option_values", "product_id", "int unsigned", "NO", null, ""],
+    ["product_option_values", "value", "varchar(100)", "NO", null, ""],
+    ["product_option_values", "sort_order", "int unsigned", "NO", "0", ""],
+    ["product_option_values", "is_active", "tinyint(1)", "NO", "1", ""],
+    ["product_option_values", "created_at", "timestamp", "NO", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED"],
+    ["product_option_values", "updated_at", "timestamp", "NO", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"],
+    ["product_variants", "id", "bigint unsigned", "NO", null, "auto_increment"],
+    ["product_variants", "product_id", "int unsigned", "NO", null, ""],
+    ["product_variants", "sku", "varchar(100)", "NO", null, ""],
+    ["product_variants", "price", "decimal(12,2)", "NO", null, ""],
+    ["product_variants", "stock", "int unsigned", "NO", "0", ""],
+    ["product_variants", "image", "varchar(2048)", "YES", null, ""],
+    ["product_variants", "combination_hash", "binary(32)", "NO", null, ""],
+    ["product_variants", "is_default", "tinyint(1)", "NO", "0", ""],
+    ["product_variants", "default_product_key", "int unsigned", "YES", null, "STORED GENERATED"],
+    ["product_variants", "is_active", "tinyint(1)", "NO", "1", ""],
+    ["product_variants", "created_at", "timestamp", "NO", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED"],
+    ["product_variants", "updated_at", "timestamp", "NO", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"],
+    ["product_variant_option_values", "variant_id", "bigint unsigned", "NO", null, ""],
+    ["product_variant_option_values", "option_value_id", "bigint unsigned", "NO", null, ""],
+    ["product_variant_option_values", "option_group_id", "bigint unsigned", "NO", null, ""],
+    ["product_variant_option_values", "product_id", "int unsigned", "NO", null, ""],
+  ], "015");
+
+  const charsetColumns = [
+    ["product_option_groups", "name", "utf8mb4", "utf8mb4_0900_as_ci"],
+    ["product_option_values", "value", "utf8mb4", "utf8mb4_0900_as_ci"],
+    ["product_variants", "sku", "ascii", "ascii_bin"],
+  ];
+  for (const [table, column, charset, collation] of charsetColumns) {
+    const row = meta.columns.find((item) => item.TABLE_NAME === table && item.COLUMN_NAME === column);
+    if (!row || row.CHARACTER_SET_NAME !== charset || row.COLLATION_NAME !== collation) {
+      fail(`015: charset/collation không đúng tại ${table}.${column}.`);
+    }
+  }
+  const generatedKey = meta.columns.find((row) =>
+    row.TABLE_NAME === "product_variants" && row.COLUMN_NAME === "default_product_key");
+  const generatedExpression = String(generatedKey?.GENERATION_EXPRESSION || "")
+    .toLowerCase()
+    .replaceAll("`", "")
+    .replace(/\s+/g, "")
+    .replace(/[()]/g, "");
+  if (generatedExpression !== "casewhenis_default=1thenproduct_idelsenullend") {
+    fail("015: biểu thức generated default_product_key không đúng.");
+  }
+
+  const expectedIndexes = [
+    ["product_option_groups", "PRIMARY", ["id"], true],
+    ["product_option_groups", "uq_product_option_groups_product_name", ["product_id", "name"], true],
+    ["product_option_groups", "uq_product_option_groups_id_product", ["id", "product_id"], true],
+    ["product_option_groups", "idx_product_option_groups_product_active_order", ["product_id", "is_active", "sort_order", "id"], false],
+    ["product_option_values", "PRIMARY", ["id"], true],
+    ["product_option_values", "uq_product_option_values_group_value", ["option_group_id", "value"], true],
+    ["product_option_values", "uq_product_option_values_id_product", ["id", "product_id"], true],
+    ["product_option_values", "uq_product_option_values_id_group_product", ["id", "option_group_id", "product_id"], true],
+    ["product_option_values", "idx_product_option_values_group_product", ["option_group_id", "product_id"], false],
+    ["product_option_values", "idx_product_option_values_product_group_active", ["product_id", "option_group_id", "is_active", "sort_order"], false],
+    ["product_variants", "PRIMARY", ["id"], true],
+    ["product_variants", "uq_product_variants_sku", ["sku"], true],
+    ["product_variants", "uq_product_variants_product_combination", ["product_id", "combination_hash"], true],
+    ["product_variants", "uq_product_variants_single_default", ["default_product_key"], true],
+    ["product_variants", "uq_product_variants_id_product", ["id", "product_id"], true],
+    ["product_variants", "idx_product_variants_product_active_price", ["product_id", "is_active", "price", "id"], false],
+    ["product_variants", "idx_product_variants_product_stock_active", ["product_id", "stock", "is_active"], false],
+    ["product_variant_option_values", "PRIMARY", ["variant_id", "option_value_id"], true],
+    ["product_variant_option_values", "uq_product_variant_option_group", ["variant_id", "option_group_id"], true],
+    ["product_variant_option_values", "idx_product_variant_option_variant_product", ["variant_id", "product_id"], false],
+    ["product_variant_option_values", "idx_product_variant_option_value_group_product", ["option_value_id", "option_group_id", "product_id"], false],
+  ];
+  for (const [table, name, columns, unique] of expectedIndexes) {
+    assertIndex(meta, table, name, columns, unique);
+  }
+  assertExactNames(
+    meta.indexes.filter((row) => tables.includes(row.TABLE_NAME)).map((row) => `${row.TABLE_NAME}.${row.INDEX_NAME}`),
+    expectedIndexes.map(([table, name]) => `${table}.${name}`),
+    "015 indexes",
+  );
+
+  assertForeignKey(meta, "product_option_groups", "fk_product_option_groups_product", "product_id", "products", "id", "RESTRICT", "RESTRICT");
+  assertCompositeForeignKey(meta, "product_option_values", "fk_product_option_values_group_product",
+    ["option_group_id", "product_id"], "product_option_groups", ["id", "product_id"], "RESTRICT");
+  assertForeignKey(meta, "product_variants", "fk_product_variants_product", "product_id", "products", "id", "RESTRICT", "RESTRICT");
+  assertCompositeForeignKey(meta, "product_variant_option_values", "fk_product_variant_option_variant_product",
+    ["variant_id", "product_id"], "product_variants", ["id", "product_id"], "RESTRICT");
+  assertCompositeForeignKey(meta, "product_variant_option_values", "fk_product_variant_option_value_group_product",
+    ["option_value_id", "option_group_id", "product_id"], "product_option_values",
+    ["id", "option_group_id", "product_id"], "RESTRICT");
+  assertExactNames(
+    meta.foreignKeys.filter((row) => tables.includes(row.TABLE_NAME)).map((row) => `${row.TABLE_NAME}.${row.CONSTRAINT_NAME}`),
+    [
+      "product_option_groups.fk_product_option_groups_product",
+      "product_option_values.fk_product_option_values_group_product",
+      "product_variants.fk_product_variants_product",
+      "product_variant_option_values.fk_product_variant_option_variant_product",
+      "product_variant_option_values.fk_product_variant_option_value_group_product",
+    ],
+    "015 foreign keys",
+  );
+
+  for (const [table, name, expression] of [
+    ["product_option_groups", "chk_product_option_groups_required", "is_required IN (0, 1)"],
+    ["product_option_groups", "chk_product_option_groups_active", "is_active IN (0, 1)"],
+    ["product_option_values", "chk_product_option_values_active", "is_active IN (0, 1)"],
+    ["product_variants", "chk_product_variants_price", "price >= 0"],
+    ["product_variants", "chk_product_variants_default", "is_default IN (0, 1)"],
+    ["product_variants", "chk_product_variants_active", "is_active IN (0, 1)"],
+  ]) assertCheck(meta, table, name, expression);
+  assertExactNames(
+    meta.checks.filter((row) => tables.includes(row.TABLE_NAME)).map((row) => `${row.TABLE_NAME}.${row.CONSTRAINT_NAME}`),
+    [
+      "product_option_groups.chk_product_option_groups_required",
+      "product_option_groups.chk_product_option_groups_active",
+      "product_option_values.chk_product_option_values_active",
+      "product_variants.chk_product_variants_price",
+      "product_variants.chk_product_variants_default",
+      "product_variants.chk_product_variants_active",
+    ],
+    "015 CHECK constraints",
+  );
+}
+
+function assertVariantCombo017(meta) {
+  const tables = [
+    "product_attribute_definitions",
+    "product_attribute_options",
+    "category_attribute_definitions",
+    "product_attribute_values",
+    "combos",
+    "combo_revisions",
+    "combo_items",
+    "combo_rules",
+    "combo_eligible_variants",
+  ];
+  for (const table of tables) assertTable(meta, table);
+  const columns = {
+    product_attribute_definitions: ["id", "name", "data_type", "unit", "is_filterable", "is_active", "sort_order", "created_at", "updated_at"],
+    product_attribute_options: ["id", "definition_id", "label", "sort_order", "is_active", "created_at"],
+    category_attribute_definitions: ["category_id", "definition_id", "is_required", "sort_order"],
+    product_attribute_values: ["id", "product_id", "definition_id", "option_id", "value_text", "value_number", "value_boolean", "unit_snapshot", "created_at", "updated_at"],
+    combos: ["id", "combo_type", "current_revision_id", "is_active", "created_at", "updated_at"],
+    combo_revisions: ["id", "combo_id", "revision_no", "name", "description", "image", "pricing_mode", "fixed_price", "discount_value", "starts_at", "ends_at", "is_published", "created_by", "created_at"],
+    combo_items: ["combo_revision_id", "variant_id", "quantity_per_bundle", "sort_order"],
+    combo_rules: ["combo_revision_id", "min_items", "max_items", "min_distinct_variants", "max_distinct_variants"],
+    combo_eligible_variants: ["combo_revision_id", "variant_id", "min_quantity_per_bundle", "max_quantity_per_bundle", "sort_order"],
+  };
+  for (const [table, names] of Object.entries(columns)) {
+    assertExactColumnNames(meta, table, names, "017");
+  }
+  const indexes = [
+    "product_attribute_definitions.PRIMARY", "product_attribute_definitions.uq_product_attribute_definitions_name", "product_attribute_definitions.idx_product_attribute_definitions_active_order",
+    "product_attribute_options.PRIMARY", "product_attribute_options.uq_product_attribute_options_definition_label", "product_attribute_options.uq_product_attribute_options_id_definition", "product_attribute_options.idx_product_attribute_options_definition_active",
+    "category_attribute_definitions.PRIMARY", "category_attribute_definitions.idx_category_attribute_definitions_definition",
+    "product_attribute_values.PRIMARY", "product_attribute_values.uq_product_attribute_values_product_definition", "product_attribute_values.idx_product_attribute_values_definition_number", "product_attribute_values.idx_product_attribute_values_definition_option", "product_attribute_values.idx_product_attribute_values_option_definition", "product_attribute_values.idx_product_attribute_values_product_definition",
+    "combos.PRIMARY", "combos.uq_combos_id_current_revision", "combos.idx_combos_active_type", "combos.idx_combos_current_revision",
+    "combo_revisions.PRIMARY", "combo_revisions.uq_combo_revisions_combo_revision", "combo_revisions.uq_combo_revisions_id_combo", "combo_revisions.idx_combo_revisions_effective", "combo_revisions.idx_combo_revisions_created_by",
+    "combo_items.PRIMARY", "combo_items.idx_combo_items_variant_revision",
+    "combo_rules.PRIMARY",
+    "combo_eligible_variants.PRIMARY", "combo_eligible_variants.idx_combo_eligible_variants_variant_revision",
+  ];
+  assertExactNames(meta.indexes.filter((row) => tables.includes(row.TABLE_NAME)).map((row) => `${row.TABLE_NAME}.${row.INDEX_NAME}`), indexes, "017 indexes");
+  const foreignKeys = [
+    "product_attribute_options.fk_product_attribute_options_definition",
+    "category_attribute_definitions.fk_category_attribute_definitions_category",
+    "category_attribute_definitions.fk_category_attribute_definitions_definition",
+    "product_attribute_values.fk_product_attribute_values_product",
+    "product_attribute_values.fk_product_attribute_values_definition",
+    "product_attribute_values.fk_product_attribute_values_option_definition",
+    "combo_revisions.fk_combo_revisions_combo",
+    "combo_revisions.fk_combo_revisions_created_by",
+    "combos.fk_combos_current_revision",
+    "combo_items.fk_combo_items_revision",
+    "combo_items.fk_combo_items_variant",
+    "combo_rules.fk_combo_rules_revision",
+    "combo_eligible_variants.fk_combo_eligible_variants_revision",
+    "combo_eligible_variants.fk_combo_eligible_variants_variant",
+  ];
+  assertExactNames(meta.foreignKeys.filter((row) => tables.includes(row.TABLE_NAME)).map((row) => `${row.TABLE_NAME}.${row.CONSTRAINT_NAME}`), foreignKeys, "017 foreign keys");
+  assertForeignKey(meta, "product_attribute_options", "fk_product_attribute_options_definition", "definition_id", "product_attribute_definitions", "id", "RESTRICT", "RESTRICT");
+  assertCompositeForeignKey(meta, "product_attribute_values", "fk_product_attribute_values_option_definition",
+    ["option_id", "definition_id"], "product_attribute_options", ["id", "definition_id"], "RESTRICT");
+  assertForeignKey(meta, "combo_revisions", "fk_combo_revisions_combo", "combo_id", "combos", "id", "RESTRICT", "RESTRICT");
+  assertCompositeForeignKey(meta, "combos", "fk_combos_current_revision",
+    ["current_revision_id", "id"], "combo_revisions", ["id", "combo_id"], "RESTRICT");
+  assertForeignKey(meta, "combo_items", "fk_combo_items_variant", "variant_id", "product_variants", "id", "RESTRICT", "RESTRICT");
+  const checks = [
+    "product_attribute_definitions.chk_product_attribute_definitions_filterable",
+    "product_attribute_definitions.chk_product_attribute_definitions_active",
+    "product_attribute_definitions.chk_product_attribute_definitions_unit",
+    "product_attribute_options.chk_product_attribute_options_active",
+    "category_attribute_definitions.chk_category_attribute_definitions_required",
+    "product_attribute_values.chk_product_attribute_values_value",
+    "product_attribute_values.chk_product_attribute_values_unit",
+    "combos.chk_combos_active",
+    "combo_revisions.chk_combo_revisions_revision",
+    "combo_revisions.chk_combo_revisions_published",
+    "combo_revisions.chk_combo_revisions_price_mode",
+    "combo_revisions.chk_combo_revisions_dates",
+    "combo_items.chk_combo_items_quantity",
+    "combo_rules.chk_combo_rules_item_limits",
+    "combo_rules.chk_combo_rules_variant_limits",
+    "combo_eligible_variants.chk_combo_eligible_variants_limits",
+  ];
+  assertExactNames(meta.checks.filter((row) => tables.includes(row.TABLE_NAME)).map((row) => `${row.TABLE_NAME}.${row.CONSTRAINT_NAME}`), checks, "017 CHECK constraints");
+}
+
+function assertVariantCommerce018(meta) {
+  const tables = ["cart_items", "cart_item_components", "order_item_components"];
+  for (const table of tables) assertTable(meta, table);
+  const columns = {
+    cart_items: ["id", "user_id", "item_type", "product_id", "variant_id", "combo_id", "combo_revision_id", "quantity", "bundle_quantity", "line_key", "unit_price_snapshot", "item_snapshot", "availability_state", "created_at", "updated_at"],
+    cart_item_components: ["cart_item_id", "component_no", "variant_id", "product_id", "variant_sku_snapshot", "product_name_snapshot", "product_image_snapshot", "options_snapshot", "quantity_per_bundle"],
+    order_item_components: ["order_item_id", "component_no", "product_id", "variant_id", "product_name_snapshot", "product_category_snapshot", "product_image_snapshot", "variant_sku_snapshot", "options_snapshot", "quantity_per_bundle", "quantity_total", "allocated_unit_price", "allocated_line_total"],
+  };
+  for (const [table, names] of Object.entries(columns)) assertExactColumnNames(meta, table, names, "018");
+  for (const [table, column] of [
+    ["order_items", "item_type"], ["order_items", "variant_id"], ["order_items", "variant_sku_snapshot"],
+    ["order_items", "variant_options_snapshot"], ["order_items", "combo_id"], ["order_items", "combo_revision_id"],
+    ["order_items", "combo_name_snapshot"], ["order_items", "combo_revision_snapshot"], ["order_items", "bundle_quantity"],
+    ["inventory_movements", "variant_id"], ["inventory_movements", "order_item_id"], ["inventory_movements", "idempotency_key"],
+  ]) {
+    if (!meta.columns.some((row) => row.TABLE_NAME === table && row.COLUMN_NAME === column)) fail(`018 thiếu cột ${table}.${column}.`);
+  }
+  const indexes = [
+    "cart_items.PRIMARY", "cart_items.uq_cart_items_user_line_key", "cart_items.uq_cart_items_id_user", "cart_items.idx_cart_items_user_created", "cart_items.idx_cart_items_product", "cart_items.idx_cart_items_variant", "cart_items.idx_cart_items_combo_revision", "cart_items.idx_cart_items_variant_product",
+    "cart_item_components.PRIMARY", "cart_item_components.uq_cart_item_components_cart_variant", "cart_item_components.idx_cart_item_components_variant", "cart_item_components.idx_cart_item_components_variant_product",
+    "order_item_components.PRIMARY", "order_item_components.idx_order_item_components_variant",
+    "inventory_movements.uq_inventory_movements_idempotency_key", "inventory_movements.idx_inventory_movements_variant_created", "inventory_movements.idx_inventory_movements_variant_product", "inventory_movements.idx_inventory_movements_order_item",
+  ];
+  for (const name of indexes) {
+    const [table, index] = name.split(".");
+    if (!meta.indexes.some((row) => row.TABLE_NAME === table && row.INDEX_NAME === index)) fail(`018 thiếu index ${name}.`);
+  }
+  const foreignKeys = [
+    "cart_items.fk_cart_items_user", "cart_items.fk_cart_items_product", "cart_items.fk_cart_items_variant",
+    "cart_items.fk_cart_items_combo_revision", "cart_item_components.fk_cart_item_components_cart_item",
+    "cart_item_components.fk_cart_item_components_variant", "order_items.fk_order_items_variant",
+    "order_items.fk_order_items_combo_revision", "order_item_components.fk_order_item_components_order_item",
+    "inventory_movements.fk_inventory_movements_variant", "inventory_movements.fk_inventory_movements_order_item",
+  ];
+  for (const name of foreignKeys) {
+    const [table, constraint] = name.split(".");
+    if (!meta.foreignKeys.some((row) => row.TABLE_NAME === table && row.CONSTRAINT_NAME === constraint)) fail(`018 thiếu foreign key ${name}.`);
+  }
+  const checks = [
+    "cart_items.chk_cart_items_line_shape", "cart_items.chk_cart_items_price", "cart_items.chk_cart_items_variant_product",
+    "cart_item_components.chk_cart_item_components_quantity", "order_items.chk_order_items_variant_combo_shape",
+    "order_item_components.chk_order_item_components_quantity", "order_item_components.chk_order_item_components_amount",
+  ];
+  for (const name of checks) {
+    const [table, constraint] = name.split(".");
+    if (!meta.checks.some((row) => row.TABLE_NAME === table && row.CONSTRAINT_NAME === constraint)) fail(`018 thiếu CHECK ${name}.`);
+  }
+  for (const name of [
+    "order_items.idx_order_items_variant_product",
+    "order_items.idx_order_items_combo_revision",
+    "inventory_movements.idx_inventory_movements_variant_product",
+  ]) {
+    const [table, index] = name.split(".");
+    if (!meta.indexes.some((row) => row.TABLE_NAME === table && row.INDEX_NAME === index)) fail(`018 thiếu index ${name}.`);
+  }
+  assertCompositeForeignKey(meta, "cart_items", "fk_cart_items_variant",
+    ["variant_id", "product_id"], "product_variants", ["id", "product_id"], "RESTRICT");
+  assertCompositeForeignKey(meta, "cart_items", "fk_cart_items_combo_revision",
+    ["combo_revision_id", "combo_id"], "combo_revisions", ["id", "combo_id"], "RESTRICT");
+  assertCompositeForeignKey(meta, "cart_item_components", "fk_cart_item_components_variant",
+    ["variant_id", "product_id"], "product_variants", ["id", "product_id"], "RESTRICT");
+  assertCompositeForeignKey(meta, "order_items", "fk_order_items_variant",
+    ["variant_id", "product_id"], "product_variants", ["id", "product_id"], "RESTRICT");
+  assertCompositeForeignKey(meta, "order_items", "fk_order_items_combo_revision",
+    ["combo_revision_id", "combo_id"], "combo_revisions", ["id", "combo_id"], "RESTRICT");
+  assertCompositeForeignKey(meta, "inventory_movements", "fk_inventory_movements_variant",
+    ["variant_id", "product_id"], "product_variants", ["id", "product_id"], "RESTRICT");
+}
+
+const validators = new Map([["004", assertVoucher004], ["005", assertAdminCategoriesInventory005], ["006", assertVoucher006], ["007", assertVoucher007], ["008", assertGallery008], ["010", assertProductDetails010], ["011", assertOfficialVouchers011], ["012", assertShippingRegions012], ["013", assertOfficialVouchers013], ["014", assertEmployeeRoles014], ["015", assertProductVariants015], ["016", assertProductVariants015], ["017", assertVariantCombo017], ["018", assertVariantCommerce018]]);
 
 function migrationHasAnyObject(meta, version) {
+  if (version === "015") return meta.tables.some((row) =>
+    ["product_option_groups", "product_option_values", "product_variants", "product_variant_option_values"].includes(row.TABLE_NAME));
+  if (version === "016") return false;
+  if (version === "017") return meta.tables.some((row) =>
+    ["product_attribute_definitions", "product_attribute_options", "category_attribute_definitions", "product_attribute_values", "combos", "combo_revisions", "combo_items", "combo_rules", "combo_eligible_variants"].includes(row.TABLE_NAME));
+  if (version === "018") return meta.tables.some((row) =>
+    ["cart_items", "cart_item_components", "order_item_components"].includes(row.TABLE_NAME)) ||
+    meta.columns.some((row) => row.TABLE_NAME === "order_items" && row.COLUMN_NAME === "item_type") ||
+    meta.columns.some((row) => row.TABLE_NAME === "inventory_movements" && row.COLUMN_NAME === "idempotency_key");
   if (version === "004") return meta.columns.some((row) => ["vouchers", "voucher_redemptions"].includes(row.TABLE_NAME) || (row.TABLE_NAME === "orders" && (row.COLUMN_NAME.startsWith("voucher_") || row.COLUMN_NAME === "discount_amount"))) || meta.indexes.some((row) => row.TABLE_NAME === "orders" && row.INDEX_NAME === "idx_orders_voucher_id") || meta.foreignKeys.some((row) => row.CONSTRAINT_NAME === "fk_orders_voucher") || meta.checks.some((row) => ["chk_orders_discount_amount", "chk_vouchers_discount_value", "chk_voucher_redemptions_discount"].includes(row.CONSTRAINT_NAME));
   if (version === "005") return meta.tables.some((row) => ["categories", "inventory_movements"].includes(row.TABLE_NAME)) || meta.columns.some((row) => ["categories", "inventory_movements"].includes(row.TABLE_NAME));
   if (version === "006") return meta.columns.some((row) => row.TABLE_NAME === "voucher_redemptions" && row.COLUMN_NAME === "usage_status") || meta.indexes.some((row) => row.TABLE_NAME === "voucher_redemptions" && row.INDEX_NAME === "idx_voucher_redemptions_status");
@@ -1132,6 +1482,13 @@ async function validatePreexistingMigration(connection, version, file) {
     await verifyMigrationData(connection, version);
     return "applied";
   }
+  if (version === "016") {
+    const [[existingVariants]] = await connection.execute("SELECT COUNT(*) AS total FROM product_variants");
+    if (Number(existingVariants.total) !== 0) {
+      fail("Migration 016 có dữ liệu variant nhưng ledger chưa ghi nhận; cần đối soát thủ công, không chạy lại hoặc tự nhận đã áp dụng.");
+    }
+    return "absent";
+  }
   if (version === "011" && await tableExists(connection, "vouchers")) {
     const [[existingVouchers]] = await connection.execute(
       "SELECT COUNT(*) AS total FROM vouchers WHERE code IN ('ANHNGUYET10','ANHNGUYET20','CHAOMUNG30')",
@@ -1153,6 +1510,124 @@ async function validatePreexistingMigration(connection, version, file) {
 }
 
 async function verifyMigrationData(connection, version) {
+  if (version === "015") {
+    const [[invalid]] = await connection.execute(
+      `SELECT
+         (SELECT COUNT(*) FROM product_variants v
+          LEFT JOIN products p ON p.id = v.product_id
+          WHERE p.id IS NULL OR v.price < 0 OR v.is_default NOT IN (0, 1) OR v.is_active NOT IN (0, 1)) AS invalid_variants,
+         (SELECT COUNT(*) FROM (
+            SELECT sku FROM product_variants GROUP BY sku HAVING COUNT(*) > 1
+          ) duplicate_skus) AS duplicate_skus,
+         (SELECT COUNT(*) FROM (
+            SELECT product_id, combination_hash FROM product_variants
+            GROUP BY product_id, combination_hash HAVING COUNT(*) > 1
+          ) duplicate_combinations) AS duplicate_combinations,
+         (SELECT COUNT(*) FROM (
+            SELECT product_id FROM product_variants WHERE is_default = 1
+            GROUP BY product_id HAVING COUNT(*) > 1
+          ) duplicate_defaults) AS duplicate_defaults,
+         (SELECT COUNT(*) FROM product_variant_option_values mapping
+          LEFT JOIN product_variants variant
+            ON variant.id = mapping.variant_id AND variant.product_id = mapping.product_id
+          LEFT JOIN product_option_values option_value
+            ON option_value.id = mapping.option_value_id
+           AND option_value.option_group_id = mapping.option_group_id
+           AND option_value.product_id = mapping.product_id
+          WHERE variant.id IS NULL OR option_value.id IS NULL) AS invalid_option_mappings`,
+    );
+    if (Object.values(invalid).some((count) => Number(count) !== 0)) {
+      fail("Migration 015: phát hiện variant hoặc option mapping không hợp lệ.");
+    }
+    return;
+  }
+  if (version === "016") {
+    const [[invalid]] = await connection.execute(
+      `SELECT COUNT(*) AS total
+       FROM products p
+       LEFT JOIN product_variants v
+         ON v.product_id = p.id AND v.sku = CONCAT('LEGACY-', CAST(p.id AS CHAR))
+       WHERE v.id IS NULL
+          OR v.combination_hash <> UNHEX(SHA2(_utf8mb4'variant-options:v1|', 256))
+          OR NOT EXISTS (
+            SELECT 1 FROM product_variants legacy_variant
+            WHERE legacy_variant.id = v.id AND legacy_variant.product_id = p.id
+          )`,
+    );
+    const [[legacyCount]] = await connection.execute(
+      "SELECT COUNT(*) AS total FROM product_variants WHERE sku LIKE 'LEGACY-%'",
+    );
+    if (Number(invalid.total) !== 0 || Number(legacyCount.total) !== 70) {
+      fail("Migration 016: không tìm thấy đủ 70 variant legacy có SKU và hash truy nguyên đúng.");
+    }
+    return;
+  }
+  if (version === "017") {
+    const [[invalid]] = await connection.execute(
+      `SELECT
+        (SELECT COUNT(*) FROM product_attribute_values v
+         JOIN product_attribute_definitions d ON d.id = v.definition_id
+         LEFT JOIN product_attribute_options o
+           ON o.id = v.option_id AND o.definition_id = v.definition_id
+         WHERE (d.data_type = 'select' AND (v.option_id IS NULL OR o.id IS NULL))
+            OR (d.data_type <> 'select' AND v.option_id IS NOT NULL)
+            OR (d.data_type IN ('text') AND v.value_text IS NULL)
+            OR (d.data_type IN ('number', 'measure') AND v.value_number IS NULL)
+            OR (d.data_type = 'boolean' AND v.value_boolean IS NULL)
+            OR (d.data_type = 'measure' AND (v.unit_snapshot IS NULL OR v.unit_snapshot <> d.unit))
+        ) AS invalid_attributes,
+        (SELECT COUNT(*) FROM combos c
+         LEFT JOIN combo_revisions r
+           ON r.id = c.current_revision_id AND r.combo_id = c.id
+         WHERE c.is_active = 1 AND (r.id IS NULL OR r.is_published <> 1)
+        ) AS invalid_current_revisions,
+        (SELECT COUNT(*) FROM combo_revisions r
+         JOIN combos c ON c.id = r.combo_id
+         LEFT JOIN combo_rules rules ON rules.combo_revision_id = r.id
+         WHERE (c.combo_type = 'fixed' AND (
+                 rules.combo_revision_id IS NOT NULL OR
+                 EXISTS (SELECT 1 FROM combo_eligible_variants e WHERE e.combo_revision_id = r.id) OR
+                 NOT EXISTS (SELECT 1 FROM combo_items i WHERE i.combo_revision_id = r.id)
+               ))
+            OR (c.combo_type = 'custom' AND (
+                 rules.combo_revision_id IS NULL OR
+                 EXISTS (SELECT 1 FROM combo_items i WHERE i.combo_revision_id = r.id) OR
+                 NOT EXISTS (SELECT 1 FROM combo_eligible_variants e WHERE e.combo_revision_id = r.id)
+               ))
+        ) AS invalid_combo_revisions`,
+    );
+    if (Object.values(invalid).some((count) => Number(count) !== 0)) {
+      fail("Migration 017: dữ liệu thuộc tính hoặc cấu hình revision Combo không hợp lệ.");
+    }
+    return;
+  }
+  if (version === "018") {
+    const [[invalid]] = await connection.execute(
+      `SELECT
+        (SELECT COUNT(*) FROM cart_items c
+         LEFT JOIN product_variants v ON v.id = c.variant_id AND v.product_id = c.product_id
+         LEFT JOIN combo_revisions r ON r.id = c.combo_revision_id AND r.combo_id = c.combo_id
+         WHERE (c.item_type = 'variant' AND (v.id IS NULL OR c.product_id IS NULL))
+            OR (c.item_type = 'combo' AND (r.id IS NULL OR c.product_id IS NOT NULL))
+        ) AS invalid_cart_items,
+        (SELECT COUNT(*) FROM cart_item_components c
+         LEFT JOIN product_variants v ON v.id = c.variant_id AND v.product_id = c.product_id
+         WHERE v.id IS NULL
+        ) AS invalid_cart_components,
+        (SELECT COUNT(*) FROM inventory_movements m
+         LEFT JOIN product_variants v ON v.id = m.variant_id AND v.product_id = m.product_id
+         WHERE m.variant_id IS NOT NULL AND v.id IS NULL
+        ) AS invalid_variant_movements,
+        (SELECT COUNT(*) FROM order_items
+         WHERE (item_type = 'combo' AND (combo_id IS NULL OR combo_revision_id IS NULL OR variant_id IS NOT NULL))
+            OR (item_type = 'product' AND (combo_id IS NOT NULL OR combo_revision_id IS NOT NULL))
+        ) AS invalid_order_items`,
+    );
+    if (Object.values(invalid).some((count) => Number(count) !== 0)) {
+      fail("Migration 018: dữ liệu giỏ hàng, đơn hàng hoặc inventory movement không hợp lệ.");
+    }
+    return;
+  }
   if (version === "014") {
     const [[invalidRoles]] = await connection.execute(
       "SELECT COUNT(*) AS total FROM users WHERE role NOT IN ('customer','employee','admin')",
@@ -1283,8 +1758,26 @@ function resolveTarget() {
   if (mode === "production") {
     if (requestedDatabase !== PRODUCTION_DATABASE || argument("confirm-production") !== PRODUCTION_DATABASE) fail("Production cần chỉ rõ --database=anh_nguyet và --confirm-production=anh_nguyet.");
     trustedServerFor("production");
-    const apply = argument("apply-production") === "I_APPROVE_VOUCHER_SCHEMA_CHANGES";
-    if (argument("apply-production") && !apply) fail("Giá trị --apply-production không hợp lệ.");
+    const approval = argument("apply-production");
+    const apply = [
+      VOUCHER_PRODUCTION_APPROVAL,
+      VARIANT_015_PRODUCTION_APPROVAL,
+      VARIANT_COMBO_PRODUCTION_APPROVAL,
+    ].includes(approval);
+    if (approval && !apply) fail("Giá trị --apply-production không hợp lệ.");
+    const selected = argument("migration") ? argument("migration").split(",") : DEFAULT_MIGRATIONS;
+    if (apply && selected.includes("015")) {
+      if (selected.length !== 1 || approval !== VARIANT_015_PRODUCTION_APPROVAL) {
+        fail("Migration 015 chỉ được áp dụng riêng với phê duyệt VARIANT_015.");
+      }
+    } else if (apply && selected.some((version) => VARIANT_COMBO_MIGRATIONS.has(version))) {
+      if (approval !== VARIANT_COMBO_PRODUCTION_APPROVAL ||
+          selected.some((version) => !VARIANT_COMBO_MIGRATIONS.has(version))) {
+        fail("Migration 016-018 chỉ được chạy trong lượt riêng với phê duyệt VARIANT_COMBO.");
+      }
+    } else if (apply && approval !== VOUCHER_PRODUCTION_APPROVAL) {
+      fail("Migration Voucher cần phê duyệt VOUCHER_SCHEMA_CHANGES.");
+    }
     if (apply && provisionBaselineValue) fail("Provision baseline và chạy migration phải là hai bước riêng biệt.");
     if (reconcileVersion && (!RECONCILE_APPROVALS.has(reconcileVersion) || argument("reconcile-approval") !== RECONCILE_APPROVALS.get(reconcileVersion))) {
       fail("Đối soát migration hoàn tất cần phiên bản được hỗ trợ và cờ phê duyệt tường minh.");
@@ -1293,7 +1786,7 @@ function resolveTarget() {
       fail("Đối soát migration hoàn tất phải chạy riêng, có phê duyệt production và không kèm danh sách migration.");
     }
     if (!reconcileVersion && argument("reconcile-approval")) fail("Không nhận cờ reconcile-approval nếu không chỉ định reconcile-complete.");
-    return { mode, database: PRODUCTION_DATABASE, proof: backupProof(), apply, provisionBaseline: Boolean(provisionBaselineValue), reconcileVersion };
+    return { mode, database: PRODUCTION_DATABASE, proof: backupProof(), apply, approval, provisionBaseline: Boolean(provisionBaselineValue), reconcileVersion };
   }
   fail("Chọn --mode=test hoặc --mode=production.");
 }
@@ -1309,12 +1802,53 @@ async function verifyEmployee014InitialData(connection) {
   }
 }
 
+async function verifyLegacyVariantBackfill(connection) {
+  const [[summary]] = await connection.execute(
+    `SELECT COUNT(*) AS product_count,
+       SUM(CASE WHEN v.id IS NOT NULL
+          AND v.is_default = 1
+          AND v.is_active = 1
+          AND v.price = p.price
+          AND v.stock = p.stock
+          AND v.combination_hash = UNHEX(SHA2(_utf8mb4'variant-options:v1|', 256))
+          THEN 1 ELSE 0 END) AS matching_count
+     FROM products p
+     LEFT JOIN product_variants v
+       ON v.product_id = p.id AND v.sku = CONCAT('LEGACY-', CAST(p.id AS CHAR))`,
+  );
+  const [[variantCount]] = await connection.execute("SELECT COUNT(*) AS total FROM product_variants");
+  const [[mappedCount]] = await connection.execute("SELECT COUNT(*) AS total FROM product_variant_option_values");
+  if (Number(summary.product_count) !== 70 ||
+      Number(summary.matching_count) !== 70 ||
+      Number(variantCount.total) !== 70 ||
+      Number(mappedCount.total) !== 0) {
+    fail("Migration 016 postflight: backfill phải tạo đúng 70 default variant trống option, giữ nguyên giá/tồn legacy và không tạo mapping.");
+  }
+}
+
 async function applySelectedMigrationsUnlocked(connection, selected, options = {}) {
   await currentDatabase(connection, options.database);
   await assertWritableTarget(connection, options.mode || "test", options.productionAuthorized === true);
   await readBaseContract(connection);
   if (!(await tableExists(connection, "schema_migrations"))) fail("Thiếu schema_migrations; không ghi baseline hoặc áp dụng Voucher migration.");
-  const selectedVersions = selected || [...VOUCHER_MIGRATIONS.keys()];
+  const selectedVersions = selected || DEFAULT_MIGRATIONS;
+  if (options.mode === "production") {
+    const includesVariant015 = selectedVersions.includes("015");
+    const includesVariantCombo = selectedVersions.some((version) => VARIANT_COMBO_MIGRATIONS.has(version));
+    if (includesVariant015 &&
+        (selectedVersions.length !== 1 || options.productionApproval !== VARIANT_015_PRODUCTION_APPROVAL)) {
+      fail("Migration 015 production cần chạy riêng và có phê duyệt VARIANT_015.");
+    }
+    if (includesVariantCombo &&
+        (options.productionApproval !== VARIANT_COMBO_PRODUCTION_APPROVAL ||
+          selectedVersions.some((version) => !VARIANT_COMBO_MIGRATIONS.has(version)))) {
+      fail("Migration 016-018 production cần lượt riêng và phê duyệt VARIANT_COMBO.");
+    }
+    if (!includesVariant015 && !includesVariantCombo &&
+        options.productionApproval !== VOUCHER_PRODUCTION_APPROVAL) {
+      fail("Migration production cần phê duyệt Voucher hiện hành.");
+    }
+  }
   await verifyHistoricalLedger(connection);
   if (new Set(selectedVersions).size !== selectedVersions.length) fail("Danh sách migration có phiên bản trùng.");
   const selectedIndex = new Map(selectedVersions.map((version, index) => [version, index]));
@@ -1356,6 +1890,13 @@ async function applySelectedMigrationsUnlocked(connection, selected, options = {
     const beforeSchema = checksum(JSON.stringify(await metadata(connection)));
     const orderDataBefore = await orderDataFingerprint(connection);
     const userDataBefore = await userAccountFingerprint(connection);
+    if (version === "016") {
+      const [[productCount]] = await connection.execute("SELECT COUNT(*) AS total FROM products");
+      const [[variantCount]] = await connection.execute("SELECT COUNT(*) AS total FROM product_variants");
+      if (Number(productCount.total) !== 70 || Number(variantCount.total) !== 0) {
+        fail("Migration 016 preflight yêu cầu đúng 70 sản phẩm và chưa có variant nào; không ghi dữ liệu.");
+      }
+    }
     console.log(`${version}: thực thi ${file} (${statements.length} câu lệnh).`);
     for (let index = 0; index < statements.length; index += 1) {
       await connection.query(statements[index]);
@@ -1363,6 +1904,7 @@ async function applySelectedMigrationsUnlocked(connection, selected, options = {
     }
     validators.get(version)(await metadata(connection));
     await verifyMigrationData(connection, version);
+    if (version === "016") await verifyLegacyVariantBackfill(connection);
     if (version === "014") await verifyEmployee014InitialData(connection);
     const afterSchema = checksum(JSON.stringify(await metadata(connection)));
     const orderDataAfter = await orderDataFingerprint(connection);
@@ -1553,7 +2095,7 @@ async function main() {
         try {
         await readBaseContract(connection);
         await ensureBaseline(connection, { mode: "production", allowCreateBaseline: false });
-        const selected = argument("migration") ? argument("migration").split(",") : [...VOUCHER_MIGRATIONS.keys()];
+        const selected = argument("migration") ? argument("migration").split(",") : DEFAULT_MIGRATIONS;
         await verifyHistoricalLedger(connection);
         const selectedIndex = new Map(selected.map((version, index) => [version, index]));
         for (const version of selected) {
@@ -1584,6 +2126,7 @@ async function main() {
       database: target.database,
       mode: target.mode,
       productionAuthorized: target.mode === "production" && target.apply,
+      productionApproval: target.approval,
       stopAfterStatement: Number(argument("test-stop-after")) || 0,
     });
   } finally {

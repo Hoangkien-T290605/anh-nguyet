@@ -46,7 +46,14 @@ export function mountOrderLookup() {
             (Array.isArray(order.items) ? order.items : [])
               .map((item) => {
                 const image = getProductImageUrl(item.product_image);
-                return `<div class="account-order-product"><div class="account-order-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${escapeHTML(item.product_name || "Sản phẩm")}" />` : "❋"}</div><div class="account-order-product-content"><strong>${escapeHTML(item.product_name || "Sản phẩm")}</strong><span>${Number(item.quantity) || 0} × ${formatPrice(item.unit_price)}</span></div><strong class="account-order-product-tong">${formatPrice(item.line_total)}</strong></div>`;
+                const productName = item.combo_name || item.product_name || "Sản phẩm";
+                const variantDetails = [
+                  item.variant_sku ? `SKU: ${item.variant_sku}` : "",
+                  Array.isArray(item.variant_options)
+                    ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
+                    : "",
+                ].filter(Boolean).join(" · ");
+                return `<div class="account-order-product"><div class="account-order-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${escapeHTML(productName)}" />` : "❋"}</div><div class="account-order-product-content"><strong>${escapeHTML(productName)}</strong>${variantDetails ? `<small>${escapeHTML(variantDetails)}</small>` : ""}<span>${Number(item.quantity) || 0} × ${formatPrice(item.unit_price)}</span></div><strong class="account-order-product-tong">${formatPrice(item.line_total)}</strong></div>`;
               })
               .join("") ||
             '<p class="account-order-detail-empty">Không có thông tin sản phẩm.</p>'

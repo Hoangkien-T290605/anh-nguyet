@@ -1,4 +1,4 @@
-// Điểm khởi chạy frontend: gắn thành phần chung và nạp module theo trang.
+// Điểm khởi chạy frontend; đọc loại trang từ body và nạp đúng module ES Module.
 import { mountFooter } from "./components/footer.js";
 import { mountHeader } from "./components/header.js";
 

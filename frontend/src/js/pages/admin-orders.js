@@ -1,4 +1,4 @@
-// Trang quản trị đơn hàng dùng đúng các API Admin đang có.
+// Trang quản trị đơn hàng: lọc, xem chi tiết, cập nhật trạng thái và hoàn tồn.
 import { apiRequest, getProductImageUrl } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 
@@ -90,6 +90,10 @@ export async function mountAdminOrders() {
     redirectToPortalLogin();
     return;
   }
+  const requestedOrderId = new URLSearchParams(window.location.search).get("order");
+  if (requestedOrderId && /^\d+$/.test(requestedOrderId)) {
+    searchInput.value = requestedOrderId;
+  }
 
   let orders = [];
   let loadError = "";
@@ -124,7 +128,6 @@ export async function mountAdminOrders() {
         order.recipient_name,
         order.recipient_phone,
         order.shipping_address,
-        isGuestOrder(order) ? "khach vang lai" : `tai khoan ${order.customer_id}`,
         ...(Array.isArray(order.items) ? order.items.map((item) => item.product_name) : []),
       ].join(" ");
       return matchesStatus && matchesDate && (!query || normalizeText(searchable).includes(query));
@@ -139,8 +142,15 @@ export async function mountAdminOrders() {
       <thead><tr><th>Sản phẩm</th><th>Đơn giá</th><th>Số lượng</th><th>Thành tiền</th></tr></thead>
       <tbody>${items.map((item) => {
         const image = getProductImageUrl(item.product_image);
+        const productName = item.combo_name || item.product_name || "Sản phẩm đã lưu trong đơn";
+        const variantDetails = [
+          item.variant_sku ? `SKU: ${item.variant_sku}` : "",
+          Array.isArray(item.variant_options)
+            ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
+            : "",
+        ].filter(Boolean).join(" · ");
         return `<tr>
-          <td><div class="admin-order-product"><span class="admin-order-product-image" data-order-image-fallback>${image ? `<img src="${escapeHTML(image)}" alt="" loading="lazy" data-order-product-image />` : "❋"}</span><span>${escapeHTML(item.product_name || "Sản phẩm đã lưu trong đơn")}</span></div></td>
+          <td><div class="admin-order-product"><span class="admin-order-product-image" data-order-image-fallback>${image ? `<img src="${escapeHTML(image)}" alt="" loading="lazy" data-order-product-image />` : "❋"}</span><span>${escapeHTML(productName)}${variantDetails ? `<small>${escapeHTML(variantDetails)}</small>` : ""}</span></div></td>
           <td>${formatCurrency(item.unit_price)}</td>
           <td>${Number(item.quantity) || 0}</td>
           <td>${formatCurrency(item.line_total)}</td>
@@ -204,14 +214,14 @@ export async function mountAdminOrders() {
       const statusLabel = STATUS_LABELS.get(order.status) || "Trạng thái không xác định";
       const customer = isGuestOrder(order)
         ? "Khách vãng lai"
-        : `${escapeHTML(order.customer_name || `Tài khoản #${order.customer_id}`)}${order.customer_email ? ` · ${escapeHTML(order.customer_email)}` : ""}`;
+        : `${escapeHTML(order.customer_name || "Khách hàng")}${order.customer_email ? ` · ${escapeHTML(order.customer_email)}` : ""}`;
       const shippingFee = order.shipping_fee === null || order.shipping_fee === undefined
         ? "Chưa cấu hình"
         : formatCurrency(order.shipping_fee);
       const allowedStatuses = [order.status, ...(STATUS_TRANSITIONS[order.status] || [])];
       const statusOptions = STATUSES.filter(([value]) => allowedStatuses.includes(value)).map(([value, label]) => `<option value="${value}" ${status === value ? "selected" : ""}>${label}</option>`).join("");
       const discountAmount = Number(order.discount_amount) || 0;
-      return `<article class="admin-orders-card">
+      return `<article class="admin-orders-card" id="admin-order-${escapeHTML(id)}">
         <div class="admin-orders-heading"><div><span class="account-order-label">MÃ ĐƠN</span><strong>#${escapeHTML(id)}</strong></div><span class="account-order-status">${customer}</span></div>
         <div class="admin-orders-grid">
           <div><span>Người nhận</span><strong>${escapeHTML(order.recipient_name || "—")}</strong></div>
@@ -247,7 +257,7 @@ export async function mountAdminOrders() {
         });
         const pageOrders = Array.isArray(result.data) ? result.data : [];
         if (!Array.isArray(result.data)) {
-          throw new Error("Máy chủ trả về danh sách đơn hàng không hợp lệ.");
+          throw new Error("Không thể tải danh sách đơn hàng.");
         }
         allOrders.push(...pageOrders);
         total = Number.isFinite(Number(result.count)) ? Number(result.count) : null;
@@ -265,6 +275,9 @@ export async function mountAdminOrders() {
     } finally {
       loading = false;
       renderOrders();
+      if (requestedOrderId) {
+        document.getElementById(`admin-order-${requestedOrderId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
   }
 
@@ -329,7 +342,7 @@ export async function mountAdminOrders() {
         body: JSON.stringify({ status }),
       });
       if (!result.data || String(result.data.id) !== id) {
-        throw new Error("Máy chủ chưa xác nhận trạng thái đơn hàng.");
+        throw new Error("Không thể xác nhận thay đổi trạng thái đơn hàng.");
       }
       orders = orders.map((item) => String(item.id) === id ? { ...item, ...result.data } : item);
       pendingStatuses.delete(id);

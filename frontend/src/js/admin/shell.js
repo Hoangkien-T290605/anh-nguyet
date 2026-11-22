@@ -1,3 +1,4 @@
+// Khung giao diện quản trị: sidebar, topbar, tài khoản Admin và theme.
 import { escapeHTML } from "../components/product-card.js";
 import { getAvatarUrl } from "../services/api.js";
 
@@ -74,9 +75,9 @@ export function mountAdminShell(user, activePage, portal = "admin") {
     <div class="admin-sidebar-bottom">
       <div class="admin-sidebar-account" aria-label="Tài khoản ${escapeHTML(fullName)}">
         ${avatarMarkup}
-        <span class="admin-sidebar-account-info"><strong>${escapeHTML(fullName)}</strong><span>${isEmployeePortal ? "Nhân viên" : "Quản trị viên"} · ${escapeHTML(user.email || "")}</span></span>
+        <span class="admin-sidebar-account-info"><strong>${escapeHTML(fullName)}</strong><span class="admin-sidebar-account-role">${isEmployeePortal ? "Nhân viên" : "Quản trị viên"}</span><span class="admin-sidebar-account-email">${escapeHTML(user.email || "")}</span></span>
       </div>
-      <button class="admin-signout" type="button" data-admin-logout><span class="admin-nav-icon" aria-hidden="true">↪</span>Đăng xuất</button>
+      <button class="admin-signout" type="button" data-admin-logout><svg class="admin-signout-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M16 16l4-4-4-4M20 12H9" /></svg><span>Đăng xuất</span></button>
       <a class="admin-store-link" href="index.html">← Mở cửa hàng</a>
     </div>`;
 
@@ -105,6 +106,10 @@ export function mountAdminShell(user, activePage, portal = "admin") {
     <button class="admin-menu-toggle" type="button" data-admin-menu-toggle aria-label="Mở menu quản trị" aria-expanded="false">☰</button>
     <div class="admin-topbar-title"><strong>${pageTitle}</strong><span>Quản lý cửa hàng Ánh Nguyệt</span></div>
     <div class="admin-topbar-actions">
+      <div class="admin-topbar-account" aria-label="Tài khoản ${escapeHTML(fullName)}">
+        <span class="admin-topbar-account-avatar" aria-hidden="true">${escapeHTML(getInitials(fullName))}</span>
+        <span class="admin-topbar-account-info"><strong>${escapeHTML(fullName)}</strong><small>${isEmployeePortal ? "Nhân viên" : "Quản trị viên"} · ${escapeHTML(user.email || "")}</small></span>
+      </div>
       <button class="admin-theme-toggle" type="button" data-admin-theme-toggle aria-label="Chuyển giao diện sáng/tối">${document.documentElement.dataset.theme === "dark" ? "☀" : "☾"}<span>${document.documentElement.dataset.theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}</span></button>
       <a class="admin-open-store" href="index.html">Mở cửa hàng</a>
     </div>`;

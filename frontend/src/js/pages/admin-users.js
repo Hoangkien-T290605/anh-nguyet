@@ -1,3 +1,4 @@
+// Trang tài khoản Admin: hồ sơ, đổi mật khẩu OTP và danh sách tài khoản.
 import { apiRequest, getAvatarUrl } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 

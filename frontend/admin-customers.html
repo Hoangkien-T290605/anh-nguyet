@@ -1,3 +1,4 @@
+<!-- Quản trị khách hàng: tra cứu hồ sơ, địa chỉ và lịch sử mua hàng. -->
 <!doctype html>
 <html lang="vi">
   <head>
@@ -18,18 +19,25 @@
           <section class="admin-page-heading">
             <span>QUẢN LÝ TÀI KHOẢN</span>
             <h1>Khách hàng</h1>
-            <p>Danh sách chỉ đọc từ API quản trị; thông tin xác thực không được trả về.</p>
+            <p>Tra cứu thông tin và lịch sử mua hàng của khách hàng.</p>
           </section>
           <section class="admin-products-panel" aria-label="Danh sách khách hàng">
             <div class="admin-customers-toolbar">
               <label>Tìm khách hàng
                 <input type="search" data-customer-search maxlength="100" placeholder="Họ tên, email hoặc số điện thoại" autocomplete="off" />
               </label>
+              <label>Trạng thái tài khoản
+                <select data-customer-status>
+                  <option value="all">Tất cả trạng thái</option>
+                  <option value="active">Đang hoạt động</option>
+                  <option value="inactive">Không hoạt động</option>
+                </select>
+              </label>
             </div>
             <p class="admin-products-message" data-customer-message role="status" aria-live="polite">Đang tải khách hàng...</p>
             <div class="admin-products-table-wrap" data-customer-table-wrap hidden>
               <table class="admin-customers-table">
-                <thead><tr><th>Khách hàng</th><th>Email</th><th>Số điện thoại</th><th>Ngày đăng ký</th><th>Thao tác</th></tr></thead>
+                <thead><tr><th>Khách hàng</th><th>Email</th><th>Số điện thoại</th><th>Ngày đăng ký</th><th>Trạng thái tài khoản</th><th>Thao tác</th></tr></thead>
                 <tbody data-customer-rows></tbody>
               </table>
             </div>
