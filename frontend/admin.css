@@ -1,5 +1,4 @@
-/* Giao diện quản trị Ánh Nguyệt:
-   màu chủ đạo, phông chữ, nền/surface, bảng và modal CATALOG/biểu mẫu dùng chung. */
+/* Giao diện quản trị: bảng màu, bố cục, biểu mẫu và hộp thoại dùng chung. */
 :root {
   --admin-font-family: var(--font-sans, "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans", Arial, sans-serif);
   --admin-display-font-family: var(--admin-font-family);
@@ -36,6 +35,12 @@ body[data-admin-page] {
 
 body[data-admin-page] :is(button, input, select, textarea) {
   font: inherit;
+}
+
+.admin-product-form input[readonly][name="detail_manufacturer"] {
+  color: var(--admin-muted);
+  background: var(--admin-background);
+  cursor: default;
 }
 
 body[data-admin-page] :is(h1, h2, h3) {
@@ -247,6 +252,7 @@ html[data-theme="dark"] .admin-message {
   box-shadow: 0 5px 16px #0002;
 }
 
+
 .admin-brand span {
   display: grid;
   gap: 4px;
@@ -320,13 +326,17 @@ html[data-theme="dark"] .admin-message {
 
 .admin-nav-icon {
   display: inline-grid;
-  flex: 0 0 22px;
-  width: 19px;
-  height: 24px;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
   place-items: center;
-  color: #d9c1f3;
-  font-size: 17px;
   text-align: center;
+}
+
+.admin-nav-icon img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
 }
 
 .admin-nav-link[aria-current="page"] .admin-nav-icon {
@@ -355,12 +365,83 @@ html[data-theme="dark"] .admin-message {
 .admin-sidebar-account {
   display: flex;
   align-items: center;
+  position: relative;
   min-width: 0;
   gap: 10px;
   padding: 10px 8px 12px;
   background: #ffffff08;
   border: 1px solid #ffffff12;
   border-radius: 12px;
+}
+
+.admin-account-settings {
+  display: grid;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  margin-left: auto;
+  place-items: center;
+  padding: 5px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.admin-account-settings img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.admin-account-settings:hover,
+.admin-account-settings[aria-expanded="true"] {
+  background: #ffffff12;
+}
+
+.admin-account-settings-menu {
+  position: absolute;
+  z-index: 50;
+  left: 8px;
+  bottom: calc(100% + 8px);
+  width: 210px;
+  padding: 7px;
+  background: var(--admin-surface);
+  border: 1px solid var(--admin-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px #180d2460;
+}
+
+.admin-account-settings-menu a,
+.admin-account-settings-menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 38px;
+  gap: 9px;
+  padding: 8px 10px;
+  color: var(--admin-text);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.admin-account-settings-menu a:hover,
+.admin-account-settings-menu button:hover {
+  color: var(--admin-primary);
+  background: var(--admin-background);
+}
+
+.admin-account-settings-menu button img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
 }
 
 .admin-sidebar-account-info {
@@ -728,6 +809,11 @@ html[data-theme="dark"] .admin-module-state {
   font-weight: 700;
 }
 
+img.admin-topbar-account-avatar {
+  display: block;
+  object-fit: cover;
+}
+
 .admin-topbar-account-info {
   display: grid;
   min-width: 0;
@@ -777,6 +863,12 @@ html[data-theme="dark"] .admin-module-state {
 .admin-open-store:hover {
   background: var(--admin-surface);
   border-color: #b995d8;
+}
+
+.admin-theme-toggle img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
 }
 
 .admin-dashboard-heading {
@@ -2521,6 +2613,19 @@ html[data-theme="dark"] .admin-reviews-feedback.is-error {
   color: var(--admin-muted);
 }
 
+.admin-reviews-page .admin-review-heading > div span.admin-review-sample-badge,
+.admin-reviews-page .admin-review-detail-meta > div > strong .admin-review-sample-badge {
+  display: inline-flex;
+  margin-left: 5px;
+  padding: 3px 7px;
+  color: #66507a;
+  background: #f0eaf5;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
 .admin-review-status {
   flex: 0 0 auto;
   padding: 5px 8px;
@@ -3672,7 +3777,9 @@ body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-nav-link {
 }
 
 body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-nav-link > .admin-nav-icon {
-  flex: 0 0 19px;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
 }
 
 body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-nav-link > span:last-child {
@@ -3815,7 +3922,7 @@ body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-open-store {
 /* Modal CATALOG: căn giữa, cuộn thân nội dung và sticky tiêu đề/đóng.
    Các section chia danh sách Variant, thuộc tính và tạo Variant. */
 .admin-catalog-dialog {
-  width: min(960px, calc(100vw - 32px));
+  width: min(1280px, calc(100vw - 32px));
   height: min(90vh, 860px);
   max-height: 90vh;
   padding: 0;
@@ -3893,20 +4000,57 @@ body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-open-store {
   font-size: 12px;
 }
 .admin-catalog-table-wrap {
+  max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 .admin-catalog-table {
-  min-width: 820px;
+  min-width: 1120px;
+  table-layout: fixed;
+  font-size: 13px;
+  line-height: 1.45;
 }
 .admin-catalog-table th,
 .admin-catalog-table td {
   vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
+.admin-catalog-table th {
+  padding: 12px 10px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.admin-catalog-table th:nth-child(1),
+.admin-catalog-table td:nth-child(1) { width: 18%; }
+.admin-catalog-table th:nth-child(2),
+.admin-catalog-table td:nth-child(2) { width: 25%; }
+.admin-catalog-table th:nth-child(3),
+.admin-catalog-table td:nth-child(3) { width: 12%; }
+.admin-catalog-table th:nth-child(4),
+.admin-catalog-table td:nth-child(4) { width: 16%; }
+.admin-catalog-table th:nth-child(5),
+.admin-catalog-table td:nth-child(5) { width: 16%; }
+.admin-catalog-table th:nth-child(6),
+.admin-catalog-table td:nth-child(6) { width: 13%; }
 .admin-catalog-table input:not([type="checkbox"]),
 .admin-catalog-table select {
-  min-width: 90px;
+  width: 100%;
+  min-width: 0;
   min-height: 38px;
   box-sizing: border-box;
+}
+.admin-catalog-table td:nth-child(3) input { min-width: 100px; }
+.admin-catalog-variant-name {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.admin-catalog-variant-sku {
+  display: block;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
 }
 .admin-catalog-table-image {
   width: 52px;
@@ -3914,6 +4058,45 @@ body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-open-store {
   border-radius: 8px;
   object-fit: cover;
   background: #f2edf5;
+}
+.admin-catalog-variant-image {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.admin-catalog-variant-image select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.admin-catalog-table td > label {
+  display: block;
+  white-space: normal;
+}
+.admin-catalog-table td > label + label {
+  margin-top: 5px;
+}
+.admin-catalog-status {
+  display: grid;
+  gap: 6px;
+}
+.admin-catalog-status label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.admin-catalog-status input[type="checkbox"] {
+  margin: 0;
+}
+.admin-catalog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.admin-catalog-actions .admin-secondary-button {
+  min-width: 62px;
+  min-height: 38px;
 }
 .admin-catalog-form {
   display: grid;
@@ -3974,6 +4157,59 @@ body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-open-store {
   justify-self: end;
   min-width: 170px;
   min-height: 42px;
+}
+.admin-catalog-option-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.admin-catalog-option-group {
+  padding: 12px;
+  border: 1px solid var(--admin-border, #e7e1eb);
+  border-radius: 8px;
+  background: var(--admin-surface, #fff);
+}
+.admin-catalog-option-group-heading,
+.admin-catalog-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.admin-catalog-option-group-heading > div,
+.admin-catalog-value > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.admin-catalog-option-group-heading > strong,
+.admin-catalog-value > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-catalog-option-group > small {
+  display: block;
+  margin: 4px 0 8px;
+  color: var(--admin-muted, #746a7a);
+  font-size: 12px;
+}
+.admin-catalog-value-list {
+  display: grid;
+  gap: 6px;
+}
+.admin-catalog-value {
+  min-height: 38px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--admin-border, #e7e1eb);
+  border-radius: 6px;
+}
+.admin-catalog-value .admin-secondary-button,
+.admin-catalog-option-group-heading .admin-secondary-button {
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: 12px;
 }
 .admin-catalog-image-preview {
   min-height: 150px;
@@ -4042,11 +4278,26 @@ body[data-admin-page]:not([data-admin-page^="employee-"]) .admin-open-store {
 .admin-catalog-image-option span {
   display: block;
   margin-top: 6px;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--admin-muted, #746a7a);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.admin-catalog-body [data-variant-message] {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--admin-border, #e7e1eb);
+  border-radius: 8px;
+  background: var(--admin-background, #faf8fc);
+  line-height: 1.5;
+}
+.admin-catalog-body [data-variant-message]:empty {
+  display: none;
+}
+.admin-catalog-body [data-variant-message].is-error {
+  border-color: #d8a5a5;
+  background: #fff7f7;
+  color: #9d3d3d;
 }
 .admin-catalog-image-option.is-selected::after {
   content: "✓";
@@ -4086,6 +4337,11 @@ html[data-theme="dark"] .admin-catalog-image-picker,
 html[data-theme="dark"] .admin-catalog-field-guide,
 html[data-theme="dark"] .admin-catalog-example {
   background: var(--admin-surface);
+}
+html[data-theme="dark"] .admin-catalog-body [data-variant-message].is-error {
+  border-color: #7a4848;
+  background: #352629;
+  color: #ffc2c2;
 }
 @media (max-width: 720px) {
   .admin-catalog-dialog {

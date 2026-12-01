@@ -3,7 +3,7 @@ import { apiRequest } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
-function readToken() { try { return JSON.parse(localStorage.getItem(AUTH_KEY) || "null")?.token || ""; } catch { return ""; } }
+function readToken() { try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null")?.token || ""; } catch { return ""; } }
 
 export async function mountAdminCategories() {
   const token = readToken();

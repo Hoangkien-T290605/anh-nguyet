@@ -1,5 +1,6 @@
 -- DDL xuất từ schema MySQL anh_nguyet sau migration. Không chứa dữ liệu cá nhân.
 
+-- Tài khoản và phân quyền người dùng.
 CREATE TABLE `users` (
   `id` int NOT NULL AUTO_INCREMENT,
   `full_name` varchar(100) NOT NULL,
@@ -15,6 +16,7 @@ CREATE TABLE `users` (
   UNIQUE KEY `email` (`email`)
 ) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Danh mục sản phẩm, giá bán, tồn kho và trạng thái kinh doanh.
 CREATE TABLE `products` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `name` varchar(255) NOT NULL,

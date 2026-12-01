@@ -13,7 +13,7 @@ export async function mountEmployeeVouchers() {
   const wrap = document.querySelector("[data-employee-voucher-wrap]");
   const rows = document.querySelector("[data-employee-voucher-rows]");
   try {
-    const token = JSON.parse(localStorage.getItem("anh-nguyet-auth") || "null")?.token || "";
+    const token = JSON.parse(sessionStorage.getItem("anh-nguyet-auth") || "null")?.token || "";
     const result = await apiRequest("/employee/vouchers", { headers: { Authorization: "Bearer " + token } });
     const vouchers = Array.isArray(result.data) ? result.data : [];
     const render = () => {

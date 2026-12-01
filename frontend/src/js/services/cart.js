@@ -9,7 +9,7 @@ const CART_SYNC_ERROR_EVENT = "anh-nguyet-cart-dong-bo-loi";
 // Đọc phiên hợp lệ để xác định phạm vi lưu giỏ hàng.
 function readAuthSession() {
   try {
-    const auth = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    const auth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
     return auth?.token && auth?.user?.id ? auth : null;
   } catch {
     return null;
@@ -27,16 +27,16 @@ function getCartStorageKey(scope) {
 }
 
 function getCartLineKey(item) {
-  if (item.item_type === "combo" || item.combo_id) {
-    const components = (Array.isArray(item.components) ? item.components : [])
-      .map((component) => `${Number(component.variant_id)}:${Number(component.quantity_per_bundle)}`)
-      .sort()
-      .join(",");
-    return `combo:${Number(item.combo_id)}:${Number(item.combo_revision_id)}:${components}`;
-  }
   return item.variant_id
     ? `variant:${String(item.variant_id)}`
     : `product:${String(item._id ?? item.id)}`;
+}
+
+function isSyncableCartItem(item) {
+  const productId = Number(item.product_id ?? item._id ?? item.id);
+  return (!item.item_type || ["product", "variant"].includes(item.item_type)) &&
+    Number.isSafeInteger(productId) &&
+    productId > 0;
 }
 
 // Đọc dữ liệu giỏ hàng cục bộ và kiểm tra kiểu dữ liệu trước khi dùng.
@@ -61,13 +61,7 @@ let remoteWriteQueue = Promise.resolve();
 // Cộng số lượng của mọi dòng hàng trong giỏ.
 function countCartItems(items) {
   return items.reduce(
-    (sum, item) => sum + (item.item_type === "combo" || item.combo_id
-      ? (Array.isArray(item.components) ? item.components : []).reduce(
-        (total, component) => total + Math.max(0, Number(component.quantity_per_bundle) || 0) *
-          Math.max(0, Number(item.bundle_quantity) || 0),
-        0,
-      )
-      : Math.max(0, Number(item.quantity) || 0)),
+    (sum, item) => sum + Math.max(0, Number(item.quantity) || 0),
     0,
   );
 }
@@ -97,15 +91,20 @@ function dispatchCartSyncError(error) {
 
 // Lưu bản giỏ hàng theo phạm vi hiện hành.
 function storeLocalCart(scope, items) {
-  const variantOnly = items.filter((item) => item?.item_type !== "combo" && !item?.combo_id);
-  localStorage.setItem(getCartStorageKey(scope), JSON.stringify(variantOnly));
+  localStorage.setItem(getCartStorageKey(scope), JSON.stringify(items));
 }
 
 // Gửi các thay đổi giỏ hàng đã đăng nhập đến API tài khoản.
 function syncAccountCart(scope, auth, items, version) {
-  const variantItems = items.filter((item) => item.item_type !== "combo" && !item.combo_id);
-  const requestItems = variantItems.map((item) => ({
+  const syncableItems = items.filter(isSyncableCartItem);
+  const preservedItems = items.filter((item) => !syncableItems.includes(item));
+  if (preservedItems.length) {
+    dispatchCartSyncError(new Error("Có dòng hàng chưa thể đồng bộ an toàn; hãy xóa hoặc sửa dòng đó trước."));
+    return;
+  }
+  const requestItems = syncableItems.map((item) => ({
     product_id: Number(item.product_id ?? item._id ?? item.id),
+    item_type: item.variant_id ? "variant" : "product",
     ...(item.variant_id ? { variant_id: Number(item.variant_id) } : {}),
     quantity: Number(item.quantity),
     ...(item.price_snapshot !== undefined ? { price_snapshot: item.price_snapshot } : {}),
@@ -129,10 +128,8 @@ function syncAccountCart(scope, auth, items, version) {
           signal: AbortSignal.timeout(12000),
         });
       } catch (error) {
-        const defaultOnly = variantItems.every(
-          (item) => !item.variant_id || item.is_default_variant === true,
-        );
-        if (error.code !== "VARIANT_COMBO_SCHEMA_REQUIRED" || !defaultOnly) throw error;
+        const legacyProductOnly = syncableItems.every((item) => !item.variant_id);
+        if (error.code !== "VARIANT_SCHEMA_REQUIRED" || !legacyProductOnly) throw error;
         result = await apiRequest("/cart", {
           method: "PUT",
           headers: { Authorization: `Bearer ${auth.token}` },
@@ -217,18 +214,9 @@ export async function loadCart() {
         headers: { Authorization: `Bearer ${auth.token}` },
         signal: AbortSignal.timeout(12000),
       });
-      try {
-        const comboResult = await apiRequest("/cart/combos", {
-          headers: { Authorization: `Bearer ${auth.token}` },
-          signal: AbortSignal.timeout(12000),
-        });
-        return { ...variantResult, data: [...(variantResult.data || []), ...(comboResult.data || [])] };
-      } catch (error) {
-        if (error.code !== "VARIANT_COMBO_SCHEMA_REQUIRED") throw error;
-        return variantResult;
-      }
+      return variantResult;
     } catch (error) {
-      if (error.code !== "VARIANT_COMBO_SCHEMA_REQUIRED") throw error;
+      if (error.code !== "VARIANT_SCHEMA_REQUIRED") throw error;
       return apiRequest("/cart", {
         headers: { Authorization: `Bearer ${auth.token}` },
         signal: AbortSignal.timeout(12000),
@@ -243,7 +231,8 @@ export async function loadCart() {
         !Array.isArray(result.data)
       )
         return;
-      cart = result.data;
+      const preservedItems = readStoredCart(scope).filter((item) => !isSyncableCartItem(item));
+      cart = [...result.data, ...preservedItems];
       storeLocalCart(scope, cart);
       dispatchCartUpdate();
     })

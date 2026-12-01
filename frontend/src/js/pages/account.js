@@ -43,7 +43,7 @@ function escapeHTML(value = "") {
 // Đọc phiên đăng nhập đã lưu trên trình duyệt.
 function readAuthSession() {
   try {
-    const auth = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    const auth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
     return auth?.token && auth?.user ? auth : null;
   } catch {
     return null;
@@ -185,6 +185,8 @@ export async function mountAccount() {
   let gpsMarker = null;
   let gpsPosition = null;
   let saving = false;
+  let passwordSaving = false;
+  let passwordOtpRequested = false;
   let uploading = false;
   let locating = false;
   let busy = false;
@@ -199,7 +201,7 @@ export async function mountAccount() {
   };
   // Xóa phiên hết hạn và đưa người dùng về luồng đăng nhập.
   const xoaPhienHetHan = () => {
-    localStorage.removeItem(AUTH_KEY);
+    sessionStorage.removeItem(AUTH_KEY);
     window.dispatchEvent(
       new CustomEvent("anh-nguyet-xac-thuc-cap-nhat", { detail: { user: null } }),
     );
@@ -211,7 +213,7 @@ export async function mountAccount() {
   // Cập nhật hồ sơ cục bộ và đồng bộ lại thông tin trên đầu trang.
   const capNhatNguoiDung = (value) => {
     user = value;
-    localStorage.setItem(AUTH_KEY, JSON.stringify({ ...auth, user }));
+    sessionStorage.setItem(AUTH_KEY, JSON.stringify({ ...auth, user }));
     window.dispatchEvent(
       new CustomEvent("anh-nguyet-xac-thuc-cap-nhat", { detail: { user } }),
     );
@@ -454,14 +456,30 @@ export async function mountAccount() {
     const avatar = picture
       ? `<img src="${escapeHTML(picture)}" alt="Ảnh đại diện" />`
       : escapeHTML(getInitials(user.full_name));
+    const passwordForm = `<section class="account-password-section" aria-labelledby="account-password-title">
+      <div class="account-form-heading"><div><span class="account-eyebrow">BẢO MẬT TÀI KHOẢN</span><h2 id="account-password-title">Đổi mật khẩu</h2></div></div>
+      ${passwordOtpRequested
+        ? `<form class="account-password-form" data-password-verify-form>
+            <p class="account-password-note">Mã xác nhận 6 chữ số đã được gửi đến email đăng ký. Mã có hiệu lực trong 5 phút.</p>
+            <div class="account-field"><label for="account-password-otp">Mã OTP</label><input id="account-password-otp" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required /></div>
+            <div class="account-form-actions"><button type="button" class="account-sub-button" data-password-cancel ${passwordSaving ? "disabled" : ""}>Hủy</button><button type="submit" class="account-primary-button" ${passwordSaving ? "disabled" : ""}>${passwordSaving ? "Đang xác nhận..." : "Xác nhận đổi mật khẩu"}</button></div>
+          </form>`
+        : `<form class="account-password-form" data-password-request-form>
+            <div class="account-field"><label for="account-current-password">Mật khẩu hiện tại</label><input id="account-current-password" name="current_password" type="password" autocomplete="current-password" required /></div>
+            <div class="account-field"><label for="account-new-password">Mật khẩu mới</label><input id="account-new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required /></div>
+            <div class="account-field"><label for="account-confirm-password">Nhập lại mật khẩu mới</label><input id="account-confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required /></div>
+            <span class="account-field-note">Mật khẩu mới phải có từ 8 đến 72 ký tự.</span>
+            <div class="account-form-actions"><button type="submit" class="account-primary-button" ${passwordSaving ? "disabled" : ""}>${passwordSaving ? "Đang gửi mã..." : "Gửi mã xác nhận"}</button></div>
+          </form>`}
+    </section>`;
     return `<div class="account-content-heading"><div><span class="account-eyebrow">THÔNG TIN CÁ NHÂN</span><h1>Hồ sơ của tôi</h1><p>Quản lý thông tin hồ sơ để tài khoản của bạn luôn được cập nhật.</p></div></div>
       <form class="account-form" data-profile-form><div class="account-form-all-field">
         <div class="account-field"><label for="account-full-full-name">Họ và tên</label><input id="account-full-full-name" name="full_name" value="${escapeHTML(profile.full_name || "")}" maxlength="100" required /></div>
         <div class="account-field"><label for="account-email">Email</label><div class="account-o-input-wrapper"><input id="account-email" type="email" value="${escapeHTML(user.email || "")}" readonly /><span class="account-o-input-khoa">Đã xác thực</span></div><span class="account-field-note">Email được sử dụng để đăng nhập và hiện chưa thể thay đổi.</span></div>
         <div class="account-field"><label for="account-phone">Số điện thoại</label><input id="account-phone" name="phone" type="tel" value="${escapeHTML(profile.phone || "")}" maxlength="20" /></div>
         <div class="account-field account-field-address-detail"><label for="account-address-detail">Địa chỉ</label><textarea id="account-address-detail" name="address" rows="4">${escapeHTML(profile.address || "")}</textarea></div>
-        <div class="account-form-actions"><button class="account-primary-button" type="submit" data-save-profile ${saving ? "disabled" : ""}>${saving ? "Đang lưu..." : "Lưu thay đổi"}</button></div>
-      </div><div class="account-avatar-frame"><div class="account-avatar-view-preview">${avatar}</div><strong>${escapeHTML(profile.full_name || "Thành viên Ánh Nguyệt")}</strong><span>Thành viên Ánh Nguyệt</span><p>Chọn ảnh JPG, PNG, WEBP hoặc GIF, tối đa 5MB.</p><input type="file" data-avatar-file accept="image/jpeg,image/png,image/webp,image/gif" hidden /><button type="button" class="account-primary-button" data-select-avatar ${uploading ? "disabled" : ""}>Chọn ảnh đại diện</button><div class="account-avatar-actions" ${avatarFile ? "" : "hidden"}><button type="button" class="account-primary-button" data-account-avatar ${uploading ? "disabled" : ""}>${uploading ? "Đang tải lên..." : "Lưu ảnh"}</button><button type="button" class="account-sub-button" data-cancel-avatar>Hủy</button></div></div></form>`;
+        <div class="account-form-actions"><button class="account-sub-button" type="button" data-cancel-profile ${saving ? "disabled" : ""}>Hủy</button><button class="account-primary-button" type="submit" data-save-profile ${saving ? "disabled" : ""}>${saving ? "Đang lưu..." : "Lưu thay đổi"}</button></div>
+      </div><div class="account-avatar-frame"><div class="account-avatar-view-preview">${avatar}</div><strong>${escapeHTML(profile.full_name || "Thành viên Ánh Nguyệt")}</strong><span>Thành viên Ánh Nguyệt</span><p>Chọn ảnh JPG, PNG, WEBP hoặc GIF, tối đa 5MB.</p><input type="file" data-avatar-file accept="image/jpeg,image/png,image/webp,image/gif" hidden /><button type="button" class="account-primary-button" data-select-avatar ${uploading ? "disabled" : ""}>Chọn ảnh đại diện</button><div class="account-avatar-actions" ${avatarFile ? "" : "hidden"}><button type="button" class="account-primary-button" data-account-avatar ${uploading ? "disabled" : ""}>${uploading ? "Đang tải lên..." : "Lưu ảnh"}</button><button type="button" class="account-sub-button" data-cancel-avatar>Hủy</button></div></div></form>${passwordForm}`;
   }
 
   // Hiển thị địa chỉ đã lưu và thao tác chọn địa chỉ mặc định.
@@ -562,8 +580,11 @@ export async function mountAccount() {
           .map((item) => {
             const image = getProductImageUrl(item.product_image);
             const productId = item.product_id == null ? "" : String(item.product_id);
-            const productName = item.combo_name || item.product_name || "Sản phẩm";
+            const productName = item.product_name || "Sản phẩm";
             const variantDescription = [
+              item.variant_name_snapshot && !item.variant_options?.length
+                ? item.variant_name_snapshot
+                : "",
               item.variant_sku ? `SKU: ${item.variant_sku}` : "",
               Array.isArray(item.variant_options)
                 ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
@@ -661,6 +682,18 @@ export async function mountAccount() {
         hienThiTrangTaiKhoan();
       }
       if (tab === "orders" && !ordersLoaded) await loadOrders();
+      return;
+    }
+    if (event.target.closest("[data-cancel-profile]")) {
+      profileDraft = null;
+      message = "";
+      hienThiTrangTaiKhoan();
+      return;
+    }
+    if (event.target.closest("[data-password-cancel]")) {
+      passwordOtpRequested = false;
+      message = "";
+      hienThiTrangTaiKhoan();
       return;
     }
     if (event.target.closest("[data-order-retry]")) {
@@ -1036,6 +1069,75 @@ export async function mountAccount() {
       }
       return;
     }
+    if (event.target.matches("[data-password-request-form]")) {
+      event.preventDefault();
+      if (passwordSaving) return;
+      const values = new FormData(event.target);
+      const currentPassword = String(values.get("current_password") || "");
+      const newPassword = String(values.get("new_password") || "");
+      const confirmPassword = String(values.get("confirm_password") || "");
+      if (!currentPassword || !newPassword || !confirmPassword) {
+        hienThongBaoTaiKhoan("Vui lòng nhập đầy đủ mật khẩu hiện tại, mật khẩu mới và mật khẩu xác nhận.", "error");
+        return;
+      }
+      if (newPassword.length < 8 || newPassword.length > 72) {
+        hienThongBaoTaiKhoan("Mật khẩu mới phải có từ 8 đến 72 ký tự.", "error");
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        hienThongBaoTaiKhoan("Mật khẩu xác nhận không khớp.", "error");
+        return;
+      }
+      passwordSaving = true;
+      hienThiTrangTaiKhoan();
+      try {
+        await guiYeuCauTaiKhoanNoiBo("/auth/change-password/request-otp", {
+          method: "POST",
+          body: JSON.stringify({
+            current_password: currentPassword,
+            new_password: newPassword,
+            confirm_password: confirmPassword,
+          }),
+        });
+        passwordOtpRequested = true;
+        message = "Mã OTP đã được gửi đến email đăng ký.";
+        messageType = "success";
+      } catch (error) {
+        message = error.message || "Không thể yêu cầu đổi mật khẩu.";
+        messageType = "error";
+      } finally {
+        passwordSaving = false;
+        hienThiTrangTaiKhoan();
+      }
+      return;
+    }
+    if (event.target.matches("[data-password-verify-form]")) {
+      event.preventDefault();
+      if (passwordSaving) return;
+      const otp = String(new FormData(event.target).get("otp") || "").trim();
+      if (!/^\d{6}$/.test(otp)) {
+        hienThongBaoTaiKhoan("Vui lòng nhập mã OTP gồm 6 chữ số.", "error");
+        return;
+      }
+      passwordSaving = true;
+      hienThiTrangTaiKhoan();
+      try {
+        const result = await guiYeuCauTaiKhoanNoiBo("/auth/change-password/verify-otp", {
+          method: "POST",
+          body: JSON.stringify({ otp }),
+        });
+        passwordOtpRequested = false;
+        message = result.message || "Đổi mật khẩu thành công.";
+        messageType = "success";
+      } catch (error) {
+        message = error.message || "Không thể xác nhận đổi mật khẩu.";
+        messageType = "error";
+      } finally {
+        passwordSaving = false;
+        hienThiTrangTaiKhoan();
+      }
+      return;
+    }
     if (event.target.matches("[data-profile-form]")) {
       event.preventDefault();
       if (saving) return;
@@ -1057,13 +1159,21 @@ export async function mountAccount() {
       saving = true;
       hienThiTrangTaiKhoan();
       try {
+        const payload = {};
+        if (fullName !== String(user.full_name || "").trim()) payload.full_name = fullName;
+        if (phone !== String(user.phone || "").trim()) payload.phone = phone;
+        if (profileDraft.address !== String(user.address || "").trim()) payload.address = profileDraft.address;
+        if (!Object.keys(payload).length) {
+          message = "Bạn chưa thay đổi thông tin.";
+          messageType = "success";
+          saving = false;
+          profileDraft = null;
+          hienThiTrangTaiKhoan();
+          return;
+        }
         const result = await guiYeuCauTaiKhoanNoiBo("/auth/me", {
           method: "PUT",
-          body: JSON.stringify({
-            full_name: fullName,
-            phone,
-            address: profileDraft.address,
-          }),
+          body: JSON.stringify(payload),
         });
         if (!result.user)
           throw new Error(
@@ -1173,4 +1283,12 @@ export async function mountAccount() {
   }
   hienThiTrangTaiKhoan();
   if (tab === "orders") await loadOrders();
+
+  const pollingTimer = window.setInterval(() => {
+    if (!document.hidden && tab === "orders") void loadOrders();
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && tab === "orders") void loadOrders();
+  });
+  window.addEventListener("beforeunload", () => window.clearInterval(pollingTimer), { once: true });
 }

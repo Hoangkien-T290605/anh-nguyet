@@ -23,13 +23,13 @@ function applyTheme(theme) {
     "aria-label",
     normalized === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối",
   );
-  button.textContent = normalized === "dark" ? "☀" : "☾";
+  button.innerHTML = `<img src="${normalized === "dark" ? "./assets/icon_che_do_sang.png" : "./assets/icon_che_do_toi.png"}" alt="" />`;
 }
 
-// Đọc phiên đăng nhập đang lưu; role trong localStorage không được dùng để cấp quyền menu.
+// Đọc phiên đăng nhập đang lưu; role trong sessionStorage không được dùng để cấp quyền menu.
 function getSavedSession() {
   try {
-    const auth = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    const auth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
     return auth?.token && auth?.user ? auth : null;
   } catch {
     return null;
@@ -82,15 +82,15 @@ function renderAccount() {
     <div class="account-dropdown-list">
       <button class="account-button-open" type="button" data-account-toggle aria-expanded="false">
         <span class="account-avatar">${avatar ? `<img src="${escapeHTML(avatar)}" alt="Ảnh đại diện" />` : initials}</span>
-        <span class="account-button-open-name">${name}</span><span class="account-arrow">▾</span>
+        <span class="account-button-open-name">${name}</span><span class="account-arrow"><img src="./assets/icon_setting.png" alt="" /></span>
       </button>
       <div class="account-menu" data-account-menu hidden>
         <div class="account-menu-heading"><span class="account-menu-name">${name}</span><span class="account-menu-email">${escapeHTML(user.email || "")}</span></div>
-        <a class="account-menu-item" href="account.html"><span class="account-menu-icon"><img src="${accountIconUrl}" alt="" /></span>Tài khoản của tôi</a>
-        ${verifiedToken === session.token && verifiedUser?.role === "admin" ? '<a class="account-menu-item" href="admin-dashboard.html"><span>⌂</span>Khu vực quản trị</a>' : verifiedToken === session.token && verifiedUser?.role === "employee" ? '<a class="account-menu-item" href="employee-dashboard.html"><span>⌂</span>Khu vực Nhân viên</a>' : ""}
-        <a class="account-menu-item" href="account.html?tab=orders"><span>▤</span>Đơn mua</a>
+        <a class="account-menu-item" href="account.html"><span class="account-menu-icon"><img src="./assets/icon_tai_khoan.png" alt="" /></span>Tài khoản của tôi</a>
+        ${verifiedToken === session.token && verifiedUser?.role === "admin" ? '<a class="account-menu-item" href="admin-dashboard.html"><span class="account-menu-icon"><img src="./assets/icon_khu_vuc_quan_tri.png" alt="" /></span>Khu vực quản trị</a>' : verifiedToken === session.token && verifiedUser?.role === "employee" ? '<a class="account-menu-item" href="employee-dashboard.html"><span class="account-menu-icon"><img src="./assets/icon_khu_vuc_quan_tri.png" alt="" /></span>Khu vực Nhân viên</a>' : ""}
+        <a class="account-menu-item" href="account.html?tab=orders"><span class="account-menu-icon"><img src="./assets/icon_don_hang.png" alt="" /></span>Đơn mua</a>
         <div class="account-menu-divider"></div>
-        <button class="account-menu-item account-menu-state-display" type="button" data-state-display><span>↪</span>Đăng xuất</button>
+        <button class="account-menu-item account-menu-state-display" type="button" data-state-display><span class="account-menu-icon"><img src="./assets/icon_dang_xuat.png" alt="" /></span>Đăng xuất</button>
       </div>
     </div>`;
 }
@@ -140,7 +140,7 @@ export function mountHeader() {
         <a class="nav-link ${["products", "product-detail"].includes(document.body.dataset.page) ? "is-active" : ""}" href="products.html">Sản phẩm</a>
         <a class="nav-link" href="about.html">Giới thiệu</a>
         <a class="nav-link" href="contact.html">Liên hệ</a>
-        <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Chuyển giao diện tối">☾</button>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Chuyển giao diện tối"><img src="./assets/icon_che_do_toi.png" alt="" /></button>
       </nav>
       <label class="search-box"><span aria-hidden="true">⌕</span><input type="search" data-search placeholder="Tìm kiếm sản phẩm..." aria-label="Tìm kiếm sản phẩm" /></label>
       <div data-header-account></div>
@@ -174,7 +174,7 @@ export function mountHeader() {
     }
 
     if (event.target.closest("[data-state-display]")) {
-      localStorage.removeItem(AUTH_KEY);
+      sessionStorage.removeItem(AUTH_KEY);
       window.dispatchEvent(
         new CustomEvent("anh-nguyet-xac-thuc-cap-nhat", { detail: { user: null } }),
       );

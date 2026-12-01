@@ -2,6 +2,7 @@
 import { apiRequest, getProductImageUrl } from "../services/api.js";
 import { createProductSearchMatcher } from "../services/product-search.js";
 import { addToCart } from "../services/cart.js";
+import { hasRealProductClassifications } from "../components/product-card.js";
 
 const heroImageUrl = "./assets/header-panel.png";
 const decorationUrl = "./assets/icon-decoration.png";
@@ -90,7 +91,14 @@ function renderCategories() {
 function createProductCard(product, index) {
   const id = String(product._id ?? product.id ?? "");
   const image = getProductImageUrl(product.image);
-  const available = Number(product.stock) > 0;
+  const classified = hasRealProductClassifications(product);
+  const available = classified
+    ? Number(product.available_variant_count) > 0
+    : Number(product.actual_variant_count) === 0
+      ? product.default_variant_id
+        ? Number(product.default_variant_stock) > 0
+        : Number(product.stock) > 0
+      : Number(product.stock) > 0;
   return `
     <article class="product-card" tabindex="0" role="link" data-product="${escapeHTML(id)}" aria-label="Xem chi tiết ${escapeHTML(product.name)}">
       <div class="product-image-wrapper product-image-wrapper-${index % 5}">
@@ -99,10 +107,11 @@ function createProductCard(product, index) {
         <span class="product-brand">ÁNH NGUYỆT</span>
       </div>
       <div class="product-info">
-        <h3>${escapeHTML(product.name)}</h3>
+        <h3 class="product-card-name">${escapeHTML(product.name)}</h3>
         <p class="product-detail">${escapeHTML(product.description || product.category || "")}</p>
         <strong class="product-price">${formatPrice(product.price)}</strong>
         <div class="product-rating">${Number(product.review_count) > 0 ? `<span class="product-rating-score">★ ${Number(product.average_rating || 0).toFixed(1)}</span><small>${Number(product.review_count)} đánh giá</small>` : '<span class="product-rating-empty">Chưa có đánh giá</span>'}</div>
+        <p class="product-sale-location"><img src="./assets/icon_dia_chi.png" alt="" /><span>Nơi bán: Thành phố Cần Thơ</span></p>
         <button class="add-button" type="button" data-add-cart="${escapeHTML(id)}" ${available ? "" : "disabled"}><span aria-hidden="true">🛒</span>${available ? "Thêm vào giỏ hàng" : "Tạm hết hàng"}</button>
       </div>
     </article>`;
@@ -262,8 +271,23 @@ function bindProductActions() {
         (item) => String(item._id ?? item.id) === addButton.dataset.addCart,
       );
       if (!product) return;
+      if (hasRealProductClassifications(product)) {
+        window.location.href = `product-detail.html?id=${encodeURIComponent(addButton.dataset.addCart)}`;
+        return;
+      }
       try {
-        addToCart(product);
+        addToCart({
+          ...product,
+          ...(product.default_variant_id
+            ? {
+                variant_id: product.default_variant_id,
+                is_default_variant: true,
+                stock: product.default_variant_stock,
+                price_snapshot: product.starting_price ?? product.price,
+              }
+            : {}),
+          price: product.starting_price ?? product.price,
+        });
         showToast(`Đã thêm “${product.name}” vào giỏ hàng.`);
       } catch (error) {
         showToast(error.message);

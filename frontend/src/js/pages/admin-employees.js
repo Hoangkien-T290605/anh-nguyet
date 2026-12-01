@@ -14,7 +14,7 @@ const HISTORY_LABELS = {
 };
 
 function session() {
-  try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; }
+  try { return JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch { return null; }
 }
 
 function makeTemporaryPassword() {

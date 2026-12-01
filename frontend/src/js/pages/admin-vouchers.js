@@ -7,7 +7,7 @@ const PAGE_SIZE = 20;
 const STATUS_LABELS = { active: "Đang hoạt động", inactive: "Đã tạm ngừng", scheduled: "Sắp diễn ra", expired: "Đã hết hạn", exhausted: "Hết lượt" };
 
 function readSession() {
-  try { return JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch { return null; }
+  try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null"); } catch { return null; }
 }
 
 function formatPrice(value) {

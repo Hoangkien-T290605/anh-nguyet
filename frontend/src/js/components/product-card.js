@@ -17,8 +17,16 @@ export function formatPrice(value) {
   return `${Number(value || 0).toLocaleString("vi-VN")}đ`;
 }
 
+export function hasRealProductClassifications(product) {
+  const classifiedCount = Number(product?.actual_variant_count);
+  if (Number.isSafeInteger(classifiedCount) && classifiedCount >= 0) {
+    return classifiedCount > 0;
+  }
+  return Number(product?.variant_count) > 1;
+}
+
 // Dựng thẻ sản phẩm dùng chung cho danh sách và sản phẩm liên quan.
-export function createProductCard(product, index = 0) {
+export function createProductCard(product, index = 0, showStartingPricePrefix = true) {
   const id = String(product._id ?? product.id ?? "");
   const image = getProductImageUrl(product.image);
   const productDetail = [product.category, product.description]
@@ -35,17 +43,18 @@ export function createProductCard(product, index = 0) {
   const available = hasVariantData
     ? Number(product.available_variant_count) > 0
     : Number(product.stock) > 0;
-  const selectVariant = hasVariantData && variantCount > 1;
   const displayPrice = hasVariantData
     ? Number(product.starting_price ?? product.price)
     : Number(product.price);
-  const pricePrefix = hasVariantData && variantCount > 0 ? "Từ " : "";
+  const pricePrefix =
+    showStartingPricePrefix && hasVariantData && variantCount > 0 ? "Từ " : "";
   const reviewCount = Number(product.review_count) || 0;
   const average = Number(product.average_rating) || 0;
   const ratingMarkup = reviewCount
     ? `<span class="product-rating-score" aria-label="${average.toFixed(1)} trên 5 sao">★ ${average.toFixed(1)}</span><small>${reviewCount} đánh giá</small>`
     : `<span class="product-rating-empty">Chưa có đánh giá</span>`;
-  return `<article class="product-card" role="link" tabindex="0" data-product="${escapeHTML(id)}" aria-label="Xem chi tiết ${escapeHTML(product.name)}"><div class="product-image-wrapper product-image-wrapper-${index % 5}">${image ? `<img class="product-image" src="${escapeHTML(image)}" alt="${escapeHTML(product.name)}" loading="lazy" data-product-image>` : ""}<span class="product-placeholder" aria-hidden="true" ${image ? "hidden" : ""}>${categorySymbol}</span><span class="product-brand">ÁNH NGUYỆT</span></div><div class="product-info"><h3>${escapeHTML(product.name || "Sản phẩm")}</h3><p class="product-detail">${escapeHTML(productDetail)}</p><strong class="product-price">${pricePrefix}${formatPrice(displayPrice)}</strong><div class="product-rating">${ratingMarkup}</div><button class="add-button" type="button" data-add-cart="${escapeHTML(id)}" ${available ? "" : "disabled"}><span aria-hidden="true">🛒</span>${!available ? "Tạm hết hàng" : selectVariant ? "Chọn phiên bản" : "Thêm vào giỏ hàng"}</button></div></article>`;
+  const saleLocationMarkup = `<p class="product-sale-location"><img src="./assets/icon_dia_chi.png" alt="" /><span>Nơi bán: Thành phố Cần Thơ</span></p>`;
+  return `<article class="product-card" role="link" tabindex="0" data-product="${escapeHTML(id)}" aria-label="Xem chi tiết ${escapeHTML(product.name)}"><div class="product-image-wrapper product-image-wrapper-${index % 5}">${image ? `<img class="product-image" src="${escapeHTML(image)}" alt="${escapeHTML(product.name)}" loading="lazy" data-product-image>` : ""}<span class="product-placeholder" aria-hidden="true" ${image ? "hidden" : ""}>${categorySymbol}</span><span class="product-brand">ÁNH NGUYỆT</span></div><div class="product-info"><h3 class="product-card-name">${escapeHTML(product.name || "Sản phẩm")}</h3><p class="product-detail">${escapeHTML(productDetail)}</p><strong class="product-price">${pricePrefix}${formatPrice(displayPrice)}</strong><div class="product-rating">${ratingMarkup}</div>${saleLocationMarkup}<button class="add-button" type="button" data-add-cart="${escapeHTML(id)}" ${available ? "" : "disabled"}><span aria-hidden="true">🛒</span>${available ? "Thêm vào giỏ hàng" : "Tạm hết hàng"}</button></div></article>`;
 }
 
 // Ẩn ảnh lỗi và hiện biểu tượng dự phòng tương ứng.

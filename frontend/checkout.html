@@ -35,7 +35,20 @@
       </div>
       <div id="footer-container"></div>
     </div>
+    <dialog class="checkout-address-dialog" data-checkout-address-dialog aria-labelledby="checkout-address-dialog-title">
+      <div class="checkout-address-dialog-shell">
+        <header class="checkout-address-dialog-heading">
+          <div>
+            <span class="checkout-address-dialog-eyebrow">THÔNG TIN GIAO HÀNG</span>
+            <h2 id="checkout-address-dialog-title" data-address-dialog-title>Thêm địa chỉ giao hàng</h2>
+          </div>
+          <button type="button" class="checkout-address-dialog-close" data-address-dialog-close aria-label="Đóng cửa sổ địa chỉ">×</button>
+        </header>
+        <div class="checkout-address-dialog-body" data-address-dialog-body></div>
+      </div>
+    </dialog>
     <script src="./config.js"></script>
+    <script src="./vendor/leaflet/leaflet.js"></script>
     <script type="module" src="./src/js/main.js"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+// Tự khởi chạy Backend trong VS Code với database và cổng đã giới hạn.
 {
   "version": "2.0.0",
   "tasks": [

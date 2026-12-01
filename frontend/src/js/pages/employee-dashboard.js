@@ -6,7 +6,7 @@ export async function mountEmployeeDashboard() {
   const message = document.querySelector("[data-employee-dashboard-message]");
   const metrics = document.querySelector("[data-employee-dashboard-metrics]");
   let token = "";
-  try { token = JSON.parse(localStorage.getItem("anh-nguyet-auth") || "null")?.token || ""; } catch { /* phiên không hợp lệ */ }
+  try { token = JSON.parse(sessionStorage.getItem("anh-nguyet-auth") || "null")?.token || ""; } catch { /* phiên không hợp lệ */ }
   if (!token) { window.location.replace("employee-login.html"); return; }
   try {
     const result = await apiRequest("/employee/dashboard", { headers: { Authorization: `Bearer ${token}` } });

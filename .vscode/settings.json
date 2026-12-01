@@ -1,3 +1,4 @@
+// Cấu hình Live Server phục vụ frontend trên cổng 5500.
 {
   "liveServer.settings.root": "/frontend",
   "liveServer.settings.port": 5500

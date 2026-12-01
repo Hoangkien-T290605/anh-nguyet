@@ -9,7 +9,7 @@ function redirectToPortalLogin(expired = false) { const file = window.location.p
 
 function readSession() {
   try {
-    return JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
   } catch {
     return null;
   }

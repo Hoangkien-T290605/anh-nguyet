@@ -1,4 +1,4 @@
-﻿# Dependencies
+﻿# Loại trừ phụ thuộc, bí mật, tệp tải lên và bản sao lưu khỏi Git.
 node_modules/
 **/node_modules/
 

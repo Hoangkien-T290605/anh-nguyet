@@ -12,43 +12,26 @@ export async function mountCart() {
   const nutThanhToan = document.getElementById("checkout-button");
   let accountCart = false;
   try {
-    const auth = JSON.parse(localStorage.getItem("anh-nguyet-auth") || "null");
+    const auth = JSON.parse(sessionStorage.getItem("anh-nguyet-auth") || "null");
     accountCart = Boolean(auth?.token && auth?.user?.id);
   } catch {
     accountCart = false;
   }
-  let gioHang = readCart().filter((item) => item?.item_type !== "combo" && !item?.combo_id);
+  let gioHang = readCart();
   let canhBaoDongBo = "";
   let daXacMinhTonKho = false;
 
-  const cartKey = (item) =>
-    item.item_type === "combo" || item.combo_id
-      ? `combo:${Number(item.combo_id)}:${Number(item.combo_revision_id)}:${(item.components || [])
-        .map((component) => `${Number(component.variant_id)}:${Number(component.quantity_per_bundle)}`)
-        .sort().join(",")}`
-      :
-    item.variant_id
+  const cartKey = (item) => item.variant_id
       ? `variant:${String(item.variant_id)}`
       : `product:${String(item._id ?? item.id)}`;
-
-  const comboStockLimit = (item) => (item.components || []).reduce((limit, component) => {
-    const perBundle = Number(component.quantity_per_bundle);
-    const stock = Number(component.stock);
-    if (!Number.isSafeInteger(perBundle) || perBundle < 1 || !Number.isFinite(stock)) return 0;
-    return Math.min(limit, Math.floor(stock / perBundle));
-  }, Number.MAX_SAFE_INTEGER);
 
   const matHangHopLe = (matHang) => {
     const soLuong = Number(matHang.quantity);
     const tonKho = Number(matHang.stock);
-    if (matHang.item_type === "combo" || matHang.combo_id) {
-      const bundles = Number(matHang.bundle_quantity);
-      return !matHang.unavailable && !matHang.price_changed &&
-        matHang.availability_state === "available" &&
-        Number.isSafeInteger(bundles) && bundles > 0 &&
-        bundles <= comboStockLimit(matHang);
-    }
     return (
+      (!matHang.item_type || matHang.item_type === "product" || matHang.item_type === "variant") &&
+      (matHang.item_type !== "variant" ||
+        Number.isSafeInteger(Number(matHang.variant_id)) && Number(matHang.variant_id) > 0) &&
       !matHang.unavailable &&
       !matHang.price_changed &&
       !matHang.requires_reselection &&
@@ -90,10 +73,7 @@ export async function mountCart() {
       (matHang) => !matHangHopLe(matHang),
     );
     const coMatHangKhongHopLe = Boolean(matHangKhongHopLe);
-    const canhBaoSanPham = matHangKhongHopLe
-      ? `${matHangKhongHopLe.price_changed ? "Giá của một Variant đã thay đổi. Hãy xem và xác nhận giá mới." : matHangKhongHopLe.unavailableReason || "Có sản phẩm không còn kinh doanh hoặc không đủ tồn kho."} Hãy xử lý dòng hàng đó trước khi thanh toán.`
-      : "";
-    const thongBao = canhBaoDongBo || canhBaoSanPham;
+    const thongBao = canhBaoDongBo;
     trangThai.hidden = !thongBao;
     trangThai.textContent = thongBao;
     nutThanhToan.disabled =
@@ -103,18 +83,12 @@ export async function mountCart() {
       (tong, matHang) =>
         tong +
         (matHangHopLe(matHang)
-          ? Number(matHang.price || 0) *
-            (matHang.item_type === "combo" || matHang.combo_id
-              ? Number(matHang.bundle_quantity || 0)
-              : Number(matHang.quantity || 0))
+          ? Number(matHang.price || 0) * Number(matHang.quantity || 0)
           : 0),
       0,
     );
     const tongSoLuong = gioHang.reduce(
-      (tong, matHang) => tong + (matHang.item_type === "combo" || matHang.combo_id
-        ? (matHang.components || []).reduce((sum, component) =>
-          sum + Number(component.quantity_per_bundle || 0) * Number(matHang.bundle_quantity || 0), 0)
-        : Number(matHang.quantity || 0)),
+      (tong, matHang) => tong + Number(matHang.quantity || 0),
       0,
     );
 
@@ -131,31 +105,29 @@ export async function mountCart() {
         const maSanPham = String(matHang._id ?? matHang.id);
         const maDongHang = cartKey(matHang);
         const urlAnh = getProductImageUrl(matHang.image);
-        const isCombo = matHang.item_type === "combo" || matHang.combo_id;
-        const comboQuantity = Number(matHang.bundle_quantity) || 1;
-        const tonKhoToiDa = isCombo ? comboStockLimit(matHang) : Math.max(0, Number(matHang.stock) || 0);
+        const tonKhoToiDa = Math.max(0, Number(matHang.stock) || 0);
         const khaDung = matHangHopLe(matHang);
-        const lineQuantity = isCombo ? comboQuantity : Number(matHang.quantity) || 1;
-        const linePrice = Number(matHang.price || 0) * (isCombo ? comboQuantity : Number(matHang.quantity || 0));
+        const lineQuantity = Number(matHang.quantity) || 1;
+        const linePrice = Number(matHang.price || 0) * Number(matHang.quantity || 0);
 
         return `<article class="cart-item" data-cart-item="${escapeHTML(maDongHang)}">
-          <a class="cart-item-image" href="${isCombo ? `combo-detail.html?id=${encodeURIComponent(maSanPham)}` : `product-detail.html?id=${encodeURIComponent(maSanPham)}`}">
+          <a class="cart-item-image" href="product-detail.html?id=${encodeURIComponent(maSanPham)}">
             ${urlAnh ? `<img src="${escapeHTML(urlAnh)}" alt="${escapeHTML(matHang.name)}" loading="lazy" data-cart-image>` : ""}
             <span class="cart-item-placeholder-empty" ${urlAnh ? "hidden" : ""}>❋</span>
           </a>
           <div class="cart-item-info">
-            <span class="cart-item-category">${khaDung ? escapeHTML(isCombo ? "Combo" : matHang.category || "Sản phẩm") : "Không khả dụng"}</span>
-            <h3><a href="${isCombo ? `combo-detail.html?id=${encodeURIComponent(maSanPham)}` : `product-detail.html?id=${encodeURIComponent(maSanPham)}`}">${escapeHTML(matHang.name || "Sản phẩm")}</a></h3>
-            ${isCombo ? `<small>Revision ${Number(matHang.revision_no || 0)} · ${comboQuantity} bộ</small>${(matHang.components || []).map((component) => `<small>• ${escapeHTML(component.product_name || "Thành phần")} × ${Number(component.quantity_per_bundle)}${component.options?.length ? ` · ${escapeHTML(component.options.map((option) => `${option.name}: ${option.value}`).join(" · "))}` : ""}</small>`).join("")}` : ""}
+            <span class="cart-item-category">${khaDung ? escapeHTML(matHang.category || "Sản phẩm") : "Không khả dụng"}</span>
+            <h3><a href="product-detail.html?id=${encodeURIComponent(maSanPham)}">${escapeHTML(matHang.name || "Sản phẩm")}</a></h3>
+            ${matHang.variant_name && !matHang.options?.length ? `<small>${escapeHTML(matHang.variant_name)}</small>` : ""}
             ${matHang.options?.length ? `<small>${escapeHTML(matHang.options.map((option) => `${option.name}: ${option.value}`).join(" · "))}</small>` : ""}
             ${matHang.sku ? `<small>SKU: ${escapeHTML(matHang.sku)}</small>` : ""}
-            <strong>${khaDung ? `${formatPrice(matHang.price)}${isCombo ? " / bộ" : ""}` : "Không có giá hiện tại"}</strong>
-            ${matHang.price_changed ? `<small role="status">Giá đã đổi từ ${formatPrice(matHang.price_snapshot)}.</small><button type="button" data-confirm-price="${escapeHTML(maDongHang)}">Xác nhận giá mới ${formatPrice(matHang.price)}</button>` : ""}
-            ${matHang.unavailableReason ? `<small role="status">${escapeHTML(matHang.unavailableReason)}</small>` : ""}
-            <button class="cart-delete" type="button" data-delete="${escapeHTML(maDongHang)}">Xóa ${isCombo ? "Combo" : "sản phẩm"}</button>
+            <strong>${khaDung ? formatPrice(matHang.price) : "Không có giá hiện tại"}</strong>
+            ${matHang.price_changed ? `<div class="cart-price-change" role="status"><small>Giá Variant đã thay đổi</small><span>Giá cũ: <del>${formatPrice(matHang.price_snapshot)}</del></span><strong>Giá hiện tại: ${formatPrice(matHang.price)}</strong><button type="button" data-confirm-price="${escapeHTML(maDongHang)}">Xác nhận giá mới</button></div>` : ""}
+            ${matHang.unavailableReason ? `<small class="cart-line-error" role="status">${escapeHTML(matHang.unavailableReason)}</small>` : ""}
+            <button class="cart-delete" type="button" data-delete="${escapeHTML(maDongHang)}">Xóa sản phẩm</button>
           </div>
           <div class="cart-item-quantity">
-            <span>${isCombo ? "Số bộ" : "Số lượng"}</span>
+            <span>Số lượng</span>
             <div class="quantity-control-control">
               <button type="button" data-min="${escapeHTML(maDongHang)}" aria-label="Giảm số lượng">−</button>
               <strong>${lineQuantity}</strong>
@@ -221,9 +193,6 @@ export async function mountCart() {
         if (cartKey(matHang) !== nutTang.dataset.max) {
           return matHang;
         }
-        if (matHang.item_type === "combo" || matHang.combo_id) {
-          return { ...matHang, bundle_quantity: Math.min(comboStockLimit(matHang), Number(matHang.bundle_quantity || 1) + 1) };
-        }
         const tonKhoToiDa = Math.max(0, Number(matHang.stock) || 0);
         return {
           ...matHang,
@@ -235,9 +204,7 @@ export async function mountCart() {
     if (nutGiam) {
       gioHang = gioHang.map((matHang) =>
         cartKey(matHang) === nutGiam.dataset.min
-          ? matHang.item_type === "combo" || matHang.combo_id
-            ? { ...matHang, bundle_quantity: Math.max(1, Number(matHang.bundle_quantity || 1) - 1) }
-            : { ...matHang, quantity: Math.max(1, Number(matHang.quantity || 1) - 1) }
+          ? { ...matHang, quantity: Math.max(1, Number(matHang.quantity || 1) - 1) }
           : matHang,
       );
     }
@@ -268,65 +235,6 @@ export async function mountCart() {
 
       const refreshed = [];
       for (const matHangDaLuu of gioHang) {
-        if (matHangDaLuu.item_type === "combo" || matHangDaLuu.combo_id) {
-          try {
-            const response = await apiRequest(`/combos/${encodeURIComponent(matHangDaLuu.combo_id)}`, {
-              signal: AbortSignal.timeout(12000),
-            });
-            const current = response.data;
-            if (Number(current.revision_id) !== Number(matHangDaLuu.combo_revision_id)) {
-              refreshed.push({
-                ...matHangDaLuu,
-                unavailable: true,
-                availability_state: "revision_expired",
-                unavailableReason: "Combo đã có revision mới; giỏ hàng không tự chuyển revision.",
-              });
-              continue;
-            }
-            const availableById = new Map((current.combo_type === "fixed" ? current.components : current.eligible_variants)
-              .map((component) => [Number(component.variant_id), component]));
-            const components = (matHangDaLuu.components || []).map((saved) => ({
-              ...saved,
-              ...(availableById.get(Number(saved.variant_id)) || {}),
-              quantity_per_bundle: Number(saved.quantity_per_bundle),
-            }));
-            const bundles = Math.max(1, Number(matHangDaLuu.bundle_quantity) || 1);
-            const componentTotal = components.reduce((sum, component) =>
-              sum + Math.round(Number(component.unit_price || 0) * 100) * Number(component.quantity_per_bundle), 0);
-            let currentPrice = componentTotal / 100;
-            if (current.pricing_mode === "fixed_price") currentPrice = Number(current.fixed_price);
-            else if (current.pricing_mode === "percent_off") currentPrice = Math.floor(componentTotal * (10000 - Math.round(Number(current.discount_value) * 100)) / 10000) / 100;
-            else if (current.pricing_mode === "fixed_discount") currentPrice = Math.max(0, componentTotal - Math.round(Number(current.discount_value) * 100)) / 100;
-            const savedPrice = Number(matHangDaLuu.price_snapshot ?? matHangDaLuu.price);
-            const missing = components.some((component) => !component.active ||
-              Number(component.stock) < Number(component.quantity_per_bundle) * bundles);
-            refreshed.push({
-              ...current,
-              ...matHangDaLuu,
-              item_type: "combo",
-              combo_id: Number(current.combo_id),
-              combo_revision_id: Number(current.revision_id),
-              revision_no: Number(current.revision_no),
-              price: currentPrice,
-              price_snapshot: Number.isFinite(savedPrice) ? savedPrice : currentPrice,
-              price_changed: savedPrice !== currentPrice,
-              components,
-              unavailable: missing || !current.available,
-              availability_state: missing || !current.available ? "unavailable" : "available",
-              unavailableReason: missing
-                ? "Một hoặc nhiều thành phần không đủ tồn kho."
-                : current.unavailable_reason || "",
-            });
-          } catch (error) {
-            refreshed.push({
-              ...matHangDaLuu,
-              unavailable: true,
-              availability_state: "unavailable",
-              unavailableReason: error.message || "Combo không còn khả dụng.",
-            });
-          }
-          continue;
-        }
         const product = sanPhamDangBan.find(
           (matHang) =>
             String(matHang._id ?? matHang.id) ===
@@ -382,14 +290,12 @@ export async function mountCart() {
             sku: variant.sku,
             image: variant.image || product.image,
             options: variant.options || [],
-            quantity: Math.min(
-              Math.max(1, Math.floor(Number(matHangDaLuu.quantity) || 1)),
-              Math.max(1, currentStock),
-            ),
+            quantity: Math.max(1, Math.floor(Number(matHangDaLuu.quantity) || 1)),
             unavailable:
               !product.active ||
               !variant.is_active ||
-              currentStock === 0,
+              currentStock === 0 ||
+              Number(matHangDaLuu.quantity) > currentStock,
             unavailableReason:
               !product.active || !variant.is_active
                 ? "Variant hoặc sản phẩm hiện không kinh doanh."
@@ -419,16 +325,15 @@ export async function mountCart() {
           continue;
         }
 
-        const soLuongCu = Math.max(
-          1,
-          Math.floor(Number(matHangDaLuu.quantity) || 1),
-        );
+        const soLuongCu = Math.max(1, Math.floor(Number(matHangDaLuu.quantity) || 1));
         refreshed.push({
           ...product,
           ...matHangDaLuu,
-          quantity: Math.min(soLuongCu, tonKhoToiDa),
-          unavailable: false,
-          unavailableReason: "",
+          quantity: soLuongCu,
+          unavailable: soLuongCu > tonKhoToiDa,
+          unavailableReason: soLuongCu > tonKhoToiDa
+            ? "Số lượng trong giỏ vượt tồn kho hiện tại."
+            : "",
         });
       }
       gioHang = refreshed;

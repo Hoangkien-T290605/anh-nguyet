@@ -26,7 +26,7 @@ const STATUS_TRANSITIONS = {
 
 function readAuthSession() {
   try {
-    const value = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    const value = JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
     return value?.token && value?.user ? value : null;
   } catch {
     return null;
@@ -142,8 +142,11 @@ export async function mountAdminOrders() {
       <thead><tr><th>Sản phẩm</th><th>Đơn giá</th><th>Số lượng</th><th>Thành tiền</th></tr></thead>
       <tbody>${items.map((item) => {
         const image = getProductImageUrl(item.product_image);
-        const productName = item.combo_name || item.product_name || "Sản phẩm đã lưu trong đơn";
+        const productName = item.product_name || "Sản phẩm đã lưu trong đơn";
         const variantDetails = [
+          item.variant_name_snapshot && !item.variant_options?.length
+            ? item.variant_name_snapshot
+            : "",
           item.variant_sku ? `SKU: ${item.variant_sku}` : "",
           Array.isArray(item.variant_options)
             ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
@@ -363,4 +366,12 @@ export async function mountAdminOrders() {
   });
 
   await loadOrders();
+
+  const pollingTimer = window.setInterval(() => {
+    if (!document.hidden) void loadOrders();
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void loadOrders();
+  });
+  window.addEventListener("beforeunload", () => window.clearInterval(pollingTimer), { once: true });
 }

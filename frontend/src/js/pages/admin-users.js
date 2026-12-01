@@ -4,7 +4,7 @@ import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const LIMIT = 20;
-function readSession() { try { return JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch { return null; } }
+function readSession() { try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null"); } catch { return null; } }
 
 export async function mountAdminUsers() {
   const session = readSession();
@@ -66,7 +66,7 @@ export async function mountAdminUsers() {
       const result = await apiRequest("/auth/me", { method: "PUT", headers, body: JSON.stringify({ full_name: profileForm.elements.full_name.value.trim(), phone: profileForm.elements.phone.value.trim() || null }) });
       if (result.user?.role === "admin") {
         const currentSession = readSession();
-        if (currentSession?.token) localStorage.setItem(AUTH_KEY, JSON.stringify({ ...currentSession, user: result.user }));
+        if (currentSession?.token) sessionStorage.setItem(AUTH_KEY, JSON.stringify({ ...currentSession, user: result.user }));
         const sidebarName = document.querySelector(".admin-sidebar-account-info strong");
         if (sidebarName) sidebarName.textContent = result.user.full_name || "Quản trị viên";
       }

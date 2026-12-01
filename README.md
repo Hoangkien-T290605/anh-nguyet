@@ -18,11 +18,3 @@ URL mặc định:
 
 Live Server gốc mở file HTML đang active. Hãy active `frontend/index.html` trước khi bấm Go Live để mở cửa hàng. Nếu cổng 5500 bận, dùng cổng Live Server thông báo.
 
-## An toàn dữ liệu
-
-- Không đưa `server/.env`, SQL backup, dữ liệu cá nhân hoặc thư mục upload vào gói bàn giao công khai.
-- Database chính và dữ liệu Admin phải được chuẩn bị/chuyển giao riêng qua quy trình được chủ sở hữu phê duyệt.
-- Ảnh sản phẩm cũ theo tên file vẫn có thể nằm ở `frontend/images/products/`; ảnh upload mới, avatar và ảnh đánh giá lưu trong `server/uploads/`. Git bỏ qua uploads.
-- Workspace task không sửa `.env`, không thay đổi schema và không chạy migration.
-
-Frontend là website tĩnh; Tailwind CSS đã được biên dịch vào `frontend/site.css`. Không cần Vite hoặc cài package frontend.

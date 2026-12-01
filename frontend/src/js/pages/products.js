@@ -6,6 +6,7 @@ import {
   bindImageFallback,
   escapeHTML,
   createProductCard,
+  hasRealProductClassifications,
 } from "../components/product-card.js";
 
 const decorationUrl = "./assets/icon-decoration.png";
@@ -134,7 +135,7 @@ export async function mountProducts() {
     empty.hidden = visible.length > 0;
     grid.hidden = visible.length === 0;
     grid.innerHTML = visible
-      .map((item, index) => createProductCard(item, index))
+      .map((item, index) => createProductCard(item, index, false))
       .join("");
     bindImageFallback(grid);
     categoriesNode
@@ -274,7 +275,7 @@ export async function mountProducts() {
         (item) => String(item._id ?? item.id) === button.dataset.addCart,
       );
       if (!product) return;
-      if (Number(product.variant_count) > 1) {
+      if (hasRealProductClassifications(product)) {
         window.location.href = `product-detail.html?id=${encodeURIComponent(button.dataset.addCart)}`;
         return;
       }

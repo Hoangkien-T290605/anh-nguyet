@@ -9,7 +9,7 @@ const employeePortal = window.location.pathname.split("/").pop().startsWith("emp
 function redirectToPortalLogin() { const file = window.location.pathname.split("/").pop(); window.location.replace((employeePortal ? "employee-login" : "admin-login") + ".html?session=expired&returnTo=" + encodeURIComponent(file)); }
 
 function readToken() {
-  try { return JSON.parse(localStorage.getItem(AUTH_KEY) || "null")?.token || ""; } catch { return ""; }
+  try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null")?.token || ""; } catch { return ""; }
 }
 
 export async function mountAdminInventory() {

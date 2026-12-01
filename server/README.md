@@ -2,13 +2,13 @@
 
 Express API dùng MySQL 8.4. Node.js 20 trở lên và npm là yêu cầu vận hành. Cài thư viện trong thư mục này bằng `npm.cmd ci` trong PowerShell Windows hoặc `npm ci` trong Git Bash; lệnh chạy chuẩn là `npm.cmd run dev` trong PowerShell Windows hoặc `npm run dev` trong Git Bash (Go Live gọi lệnh này sau khi kiểm tra môi trường).
 
-## Cấu hình cục bộ
+## Cấu hình vận hành
 
-1. Sao chép `.env.example` thành `.env`.
-2. Điền `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` và một `JWT_SECRET` ngẫu nhiên riêng cho môi trường này. Không sao chép `.env` lên GitHub hoặc gửi kèm mã nguồn.
-3. Với lời mời Employee, cấu hình `FRONTEND_BASE_URL` bằng origin công khai của Frontend (không có đường dẫn con) và thiết lập SMTP. Để dùng Gmail, điền `GMAIL_USER` cùng `GMAIL_APP_PASSWORD`; có thể dùng cấu hình `SMTP_HOST` thay thế. Không dùng địa chỉ localhost cho lời mời gửi tới người dùng bên ngoài.
-4. Nếu dùng chức năng gửi OTP, cần cấu hình SMTP như trên.
-5. Chuẩn bị schema/dữ liệu trước khi chạy; Backend không tự tạo database hoặc chạy migration.
+Sao chép `.env.example` thành `.env` cục bộ rồi cấu hình thông tin MySQL, `JWT_SECRET`, SMTP và `FRONTEND_BASE_URL` theo môi trường. Không commit hoặc gửi file `.env`. `FRONTEND_BASE_URL` phải là origin public đang phục vụ các trang tĩnh Frontend (ví dụ `https://shop.example`, không kèm thư mục con); ở production phải dùng HTTPS. Không lấy URL từ request/Host header. Nếu thiếu hoặc sai, API mời trả `503 FRONTEND_BASE_URL_REQUIRED` cùng hướng dẫn cấu hình và chưa tạo lời mời. OTP và email mời cần SMTP hoạt động.
+
+Khi Frontend và API dùng origin khác nhau, khai báo origin Frontend chính xác trong `CORS_ALLOWED_ORIGINS`; cùng origin không cần khai báo. Nếu Backend chạy sau reverse proxy, chỉ khai báo IP/CIDR đã xác minh trong `TRUSTED_PROXY_ADDRESSES`; mặc định Backend không tin `X-Forwarded-For`.
+
+Giới hạn đăng nhập, đăng ký và OTP hiện lưu trong bộ nhớ của từng Backend process. Chúng không được chia sẻ giữa nhiều instance và bị xóa khi process khởi động lại; triển khai nhiều instance cần quota dùng chung được cấu hình ở gateway hoặc cơ chế đã được phê duyệt. `GET /api/health` có `checkout_schema_ready` để báo cấu trúc checkout tối thiểu, nhưng không xác nhận khu vực vận chuyển đang hoạt động hoặc có phí hợp lệ.
 
 ## Ảnh nội bộ
 
@@ -39,6 +39,10 @@ Lưu riêng file dump cùng hash trong nơi được bảo vệ, không commit v
 - Upload cần JWT/quyền phù hợp với endpoint; ảnh chỉ được xóa sau khi không còn bản ghi tham chiếu.
 
 Go Live yêu cầu health báo database `anh_nguyet` trước khi mở Frontend. Đặt `DB_NAME` hoặc chạy migration không phải chức năng của Go Live trên database máy nhận.
+
+Migrations `020_checkout_address_snapshot.sql` và `021_review_order_sample_metadata.sql` là thay đổi schema thủ công, idempotent theo cột/index/constraint và hỗ trợ tên schema Anh/Việt mà Backend nhận diện. Sao lưu database, xác minh bản restore cô lập và đối chiếu trạng thái migration trước khi chạy; không chạy chúng lúc Backend khởi động.
+
+`DELETE /api/products/:id` chỉ dành cho Admin. Backend xác minh schema và khóa ngoại hiện có trong transaction; giỏ hàng, đánh giá, ảnh, thuộc tính, nhóm tùy chọn và Variant chỉ được dọn theo đúng `product_id` khi an toàn. Nếu có chi tiết đơn hàng hoặc lịch sử tồn kho, Backend giữ nguyên các bản ghi và đặt `products.active = 0`. Danh sách sản phẩm công khai chỉ trả sản phẩm đang hoạt động; Admin đã xác thực vẫn xem được sản phẩm đã ngừng kinh doanh. Luồng này không cần migration.
 
 ## Tài khoản Employee
 

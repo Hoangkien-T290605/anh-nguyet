@@ -46,8 +46,11 @@ export function mountOrderLookup() {
             (Array.isArray(order.items) ? order.items : [])
               .map((item) => {
                 const image = getProductImageUrl(item.product_image);
-                const productName = item.combo_name || item.product_name || "Sản phẩm";
+                const productName = item.product_name || "Sản phẩm";
                 const variantDetails = [
+                  item.variant_name_snapshot && !item.variant_options?.length
+                    ? item.variant_name_snapshot
+                    : "",
                   item.variant_sku ? `SKU: ${item.variant_sku}` : "",
                   Array.isArray(item.variant_options)
                     ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")

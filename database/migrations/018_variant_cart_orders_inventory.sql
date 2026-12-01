@@ -44,8 +44,8 @@ ALTER TABLE order_items
     FOREIGN KEY (variant_id, product_id) REFERENCES product_variants (id, product_id)
     ON DELETE RESTRICT ON UPDATE RESTRICT,
   ADD CONSTRAINT chk_order_items_variant_shape CHECK (
-    (item_type = 'product' AND (variant_id IS NULL OR product_id IS NOT NULL)) OR
-    (item_type = 'variant' AND variant_id IS NOT NULL AND product_id IS NOT NULL)
+    (item_type = 'product' AND variant_id IS NULL) OR
+    (item_type = 'variant' AND variant_id IS NOT NULL)
   );
 
 ALTER TABLE inventory_movements

@@ -6,7 +6,7 @@ const AUTH_KEY = "anh-nguyet-auth";
 
 function readSession() {
   try {
-    const value = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    const value = JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
     return value?.token && value?.user ? value : null;
   } catch {
     return null;
@@ -52,7 +52,7 @@ async function startAdminPage() {
 
     const verifiedSession = { token: session.token, user: result.user };
     try {
-      localStorage.setItem(AUTH_KEY, JSON.stringify(verifiedSession));
+      sessionStorage.setItem(AUTH_KEY, JSON.stringify(verifiedSession));
     } catch {
       // Phiên đã được đọc và API đã xác minh; giao diện quản trị vẫn dùng bản hiện tại.
     }
@@ -113,7 +113,7 @@ async function startAdminPage() {
     }
   } catch (error) {
     if (error.status === 401) {
-      localStorage.removeItem(AUTH_KEY);
+      sessionStorage.removeItem(AUTH_KEY);
       window.dispatchEvent(
         new CustomEvent("anh-nguyet-xac-thuc-cap-nhat", {
           detail: { user: null },

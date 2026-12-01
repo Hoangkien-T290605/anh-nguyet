@@ -132,7 +132,7 @@ export function mountAuth(mode) {
       );
 
       if (ketQua.token && ketQua.user) {
-        localStorage.setItem(
+        sessionStorage.setItem(
           AUTH_STORAGE_KEY,
           JSON.stringify({ token: ketQua.token, user: ketQua.user }),
         );

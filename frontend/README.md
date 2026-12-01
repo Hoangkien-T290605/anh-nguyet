@@ -10,7 +10,7 @@ Workspace task chạy Backend khi mở dự án; Live Server chỉ phục vụ F
 
 ## Cấu hình API
 
-Sửa `config.js` để đặt origin Backend, không thêm `/api`. Mặc định đang là `http://127.0.0.1:5000`; ứng dụng tự nối `/api`.
+`config.js` mặc định dùng Backend ở cổng `5000` khi chạy trên localhost và cùng origin khi triển khai. Nếu Frontend và API dùng domain khác nhau, đặt `apiBaseUrl` trong `config.js` bằng origin Backend (không thêm `/api`) và khai báo chính xác origin Frontend trong `server/.env` qua `CORS_ALLOWED_ORIGINS`.
 
 Tailwind được đóng gói sẵn trong `site.css`; không có CDN hoặc CSS import cần bundler lúc chạy.
 

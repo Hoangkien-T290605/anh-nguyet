@@ -1,14 +1,19 @@
 // Router chuyên trách cho Variant, thuộc tính động và các kiểm tra giỏ/đơn liên quan Variant.
-// Các tuyến Combo cũ được giữ ở lớp cũ nhưng không còn là luồng nghiệp vụ Variant-only.
+// Only a small HTTP 410 guard remains for legacy Combo URL prefixes.
 const express = require("express");
 const crypto = require("node:crypto");
+const {
+  hasRealClassifiedVariants,
+  isLegacyVariant,
+  isAllowedVariantSelection,
+  resolveSafeDefaultVariant,
+} = require("./variant-cart-policy");
 
 const TABLES = {
   variants: ["product_option_groups", "product_option_values", "product_variants", "product_variant_option_values"],
   attributes: ["product_attribute_definitions", "product_attribute_options", "category_attribute_definitions", "product_attribute_values"],
-  combos: ["combos", "combo_revisions", "combo_items", "combo_rules", "combo_eligible_variants"],
-  cart: ["cart_items", "cart_item_components"],
-  orders: ["order_items", "order_item_components", "inventory_movements"],
+  cart: ["cart_items"],
+  orders: ["order_items", "inventory_movements"],
 };
 
 class RouteError extends Error {
@@ -16,6 +21,40 @@ class RouteError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+async function insertVariantWithGeneratedSku(connection, variant) {
+  const maxAttempts = 5;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const sku = `VAR-${crypto.randomBytes(16).toString("hex").toUpperCase()}`;
+    try {
+      const [result] = await connection.execute(
+        `INSERT INTO product_variants
+         (product_id, sku, price, stock, image, combination_hash, is_default, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          variant.productId,
+          sku,
+          variant.price,
+          0,
+          variant.image,
+          variant.combinationHash,
+          variant.isDefault ? 1 : 0,
+          variant.isActive,
+        ],
+      );
+      return { result, sku };
+    } catch (error) {
+      const details = `${error?.message || ""} ${error?.sqlMessage || ""}`;
+      const skuConflict = error?.code === "ER_DUP_ENTRY" &&
+        /uq_product_variants_sku/i.test(details);
+      if (!skuConflict) throw error;
+      if (attempt === maxAttempts - 1) {
+        throw new RouteError(503, "Không thể cấp SKU duy nhất. Vui lòng thử lại.");
+      }
+    }
+  }
+  throw new RouteError(503, "Không thể cấp SKU duy nhất. Vui lòng thử lại.");
 }
 
 function positiveId(value, label) {
@@ -66,6 +105,163 @@ function optionHash(pairs) {
   return crypto.createHash("sha256").update(`variant-options:v1|${canonical}`, "utf8").digest();
 }
 
+const VARIANT_DELETE_REFERENCE_TABLES = [
+  {
+    table: "product_variant_option_values",
+    constraint: "fk_product_variant_option_variant_product",
+    message: "Variant đang được cấu hình phân loại và không thể xóa",
+  },
+  {
+    table: "cart_items",
+    constraint: "fk_cart_items_variant",
+    message: "Variant đang có trong giỏ hàng và không thể xóa",
+  },
+  {
+    table: "order_items",
+    constraint: "fk_order_items_variant",
+    message: "Variant đã được tham chiếu bởi đơn hàng và không thể xóa",
+  },
+  {
+    table: "inventory_movements",
+    constraint: "fk_inventory_movements_variant",
+    message: "Variant đã có lịch sử tồn kho và không thể xóa",
+  },
+];
+
+const VARIANT_DELETE_REQUIRED_COLUMNS = {
+  product_variants: ["id", "product_id", "sku", "combination_hash", "is_default", "is_active"],
+  products: ["id"],
+  product_variant_option_values: ["variant_id", "product_id"],
+  cart_items: ["variant_id", "product_id"],
+  order_items: ["variant_id", "product_id"],
+  inventory_movements: ["variant_id", "product_id"],
+};
+
+async function assertVariantDeletionSchema(connection) {
+  const tableNames = Object.keys(VARIANT_DELETE_REQUIRED_COLUMNS);
+  const [columnRows] = await connection.execute(
+    `SELECT TABLE_NAME, COLUMN_NAME
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${tableNames.map(() => "?").join(",")})`,
+    tableNames,
+  );
+  const columnsByTable = new Map();
+  for (const row of columnRows) {
+    const columns = columnsByTable.get(row.TABLE_NAME) || new Set();
+    columns.add(row.COLUMN_NAME);
+    columnsByTable.set(row.TABLE_NAME, columns);
+  }
+  const missingColumns = Object.entries(VARIANT_DELETE_REQUIRED_COLUMNS)
+    .flatMap(([table, columns]) => columns
+      .filter((column) => !columnsByTable.get(table)?.has(column))
+      .map((column) => `${table}.${column}`));
+  if (missingColumns.length) {
+    throw new RouteError(503, "Không thể xác minh đầy đủ schema tham chiếu Variant; chưa xóa");
+  }
+
+  const [foreignKeyRows] = await connection.execute(
+    `SELECT kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, kcu.COLUMN_NAME,
+            kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME,
+            kcu.ORDINAL_POSITION, rc.DELETE_RULE
+     FROM information_schema.KEY_COLUMN_USAGE kcu
+     INNER JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
+       ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+      AND rc.TABLE_NAME = kcu.TABLE_NAME
+      AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+     WHERE kcu.CONSTRAINT_SCHEMA = DATABASE()
+       AND kcu.REFERENCED_TABLE_NAME = 'product_variants'`,
+  );
+  const constraints = new Map();
+  for (const row of foreignKeyRows) {
+    const key = `${row.TABLE_NAME}.${row.CONSTRAINT_NAME}`;
+    const entries = constraints.get(key) || [];
+    entries.push(row);
+    constraints.set(key, entries);
+  }
+  if (constraints.size !== VARIANT_DELETE_REFERENCE_TABLES.length) {
+    throw new RouteError(503, "Không thể xác minh đầy đủ ràng buộc tham chiếu Variant; chưa xóa");
+  }
+
+  for (const reference of VARIANT_DELETE_REFERENCE_TABLES) {
+    const entries = constraints.get(`${reference.table}.${reference.constraint}`);
+    if (!entries || entries.length !== 2) {
+      throw new RouteError(503, "Không thể xác minh đầy đủ ràng buộc tham chiếu Variant; chưa xóa");
+    }
+    const ordered = entries.slice().sort((left, right) => left.ORDINAL_POSITION - right.ORDINAL_POSITION);
+    const expected = [
+      ["variant_id", "id"],
+      ["product_id", "product_id"],
+    ];
+    if (ordered.some((row, index) =>
+      row.COLUMN_NAME !== expected[index][0] ||
+      row.REFERENCED_TABLE_NAME !== "product_variants" ||
+      row.REFERENCED_COLUMN_NAME !== expected[index][1] ||
+      String(row.DELETE_RULE).toUpperCase() !== "RESTRICT"
+    )) {
+      throw new RouteError(503, "Không thể xác minh đầy đủ ràng buộc tham chiếu Variant; chưa xóa");
+    }
+  }
+}
+
+function duplicateConflictMessage(error) {
+  const details = `${error?.message || ""} ${error?.sqlMessage || ""}`;
+  const key = /for key\s+['"`]([^'"`]+)['"`]/i.exec(details)?.[1]?.split(".").pop();
+  switch (key) {
+    case "uq_product_variants_sku":
+      return "SKU do hệ thống tạo đã bị trùng. Vui lòng thử lại.";
+    case "uq_product_variants_product_combination":
+      return "Tổ hợp thuộc tính này đã có Variant. Hãy chọn tổ hợp khác.";
+    case "uq_product_variants_single_default":
+      return "Sản phẩm chỉ được có một Variant mặc định.";
+    case "uq_product_option_groups_product_name":
+      return "Tên nhóm thuộc tính này đã tồn tại trong sản phẩm.";
+    case "uq_product_option_values_group_value":
+      return "Giá trị này đã tồn tại trong nhóm thuộc tính.";
+    case "uq_product_attribute_definitions_name":
+      return "Tên thuộc tính này đã tồn tại.";
+    default:
+      return "Dữ liệu đã tồn tại theo một ràng buộc duy nhất. Hãy kiểm tra lại lựa chọn thuộc tính.";
+  }
+}
+
+async function assertVariantCombinationAvailable(connection, productId, combinationHash, hasOptions) {
+  const [[existing]] = await connection.execute(
+    `SELECT sku, is_default FROM product_variants
+     WHERE product_id = ? AND combination_hash = ? LIMIT 1 FOR UPDATE`,
+    [productId, combinationHash],
+  );
+  if (!existing) return;
+
+  const sku = existing.sku ? ` (SKU ${existing.sku})` : "";
+  if (!hasOptions && existing.is_default) {
+    throw new RouteError(
+      409,
+      `Variant mặc định không thuộc tính${sku} đã tồn tại. Hãy tạo nhóm thuộc tính, thêm giá trị và chọn ít nhất một giá trị trước khi tạo Variant.`,
+    );
+  }
+  throw new RouteError(
+    409,
+    `Tổ hợp thuộc tính${sku} đã tồn tại. Hãy chọn tổ hợp khác.`,
+  );
+}
+
+function validateVariantOptionSelection(groups, pairs) {
+  const activeGroupById = new Map(groups.map((group) => [group.id, group]));
+  if (pairs.some((pair) => !activeGroupById.has(pair.groupId))) {
+    throw new RouteError(400, "Giá trị thuộc tính thuộc nhóm không hoạt động");
+  }
+  if (pairs.some((pair) => !activeGroupById.get(pair.groupId).is_variant_option)) {
+    throw new RouteError(400, "Nhóm thuộc tính đã chọn không được cấu hình để tạo Variant");
+  }
+
+  const variantGroups = groups.filter((group) => group.is_variant_option);
+  const selectedGroups = new Set(pairs.map((pair) => pair.groupId));
+  if (variantGroups.some((group) => group.is_required && !selectedGroups.has(group.id))) {
+    throw new RouteError(400, "Cần chọn giá trị cho mọi nhóm thuộc tính bắt buộc");
+  }
+  return variantGroups;
+}
+
 function lineHash(value) {
   return crypto.createHash("sha256").update(value, "utf8").digest();
 }
@@ -111,7 +307,7 @@ function sendError(res, error, context) {
     return res.status(error.status).json({ success: false, message: error.message });
   }
   if (error?.code === "ER_DUP_ENTRY") {
-    return res.status(409).json({ success: false, message: "Mã SKU, tên hoặc tổ hợp đã tồn tại" });
+    return res.status(409).json({ success: false, message: duplicateConflictMessage(error) });
   }
   if (error?.code === "ER_NO_REFERENCED_ROW_2" || error?.code === "ER_ROW_IS_REFERENCED_2") {
     return res.status(409).json({ success: false, message: "Dữ liệu đang được sử dụng và không thể thay đổi theo yêu cầu" });
@@ -125,7 +321,7 @@ function sendError(res, error, context) {
 function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) {
   const router = express.Router();
   router.use((req, res, next) => {
-    if (/^\/api\/(?:combos|cart\/combos|admin\/combos)(?:\/|$)/.test(req.path)) {
+    if (/^\/(?:api\/)?(?:combos|cart\/combos|admin\/combos)(?:\/|$)/.test(req.path)) {
       return res.status(410).json({
         success: false,
         message: "Chức năng Combo đã được thay thế bởi biến thể sản phẩm",
@@ -158,14 +354,16 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
 
   async function requireTables(tables, res) {
     try {
-      if (Date.now() - schemaStatusAt > 30000) {
-        const names = [...new Set(Object.values(TABLES).flat())];
+      const expired = Date.now() - schemaStatusAt > 30000;
+      const names = [...new Set(expired ? tables : tables.filter((name) => !schemaStatus.has(name)))];
+      if (names.length) {
         const [rows] = await pool.execute(
           `SELECT TABLE_NAME FROM information_schema.TABLES
            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${names.map(() => "?").join(",")})`,
           names,
         );
-        schemaStatus = new Map(names.map((name) => [name, false]));
+        if (expired) schemaStatus.clear();
+        names.forEach((name) => schemaStatus.set(name, false));
         rows.forEach((row) => schemaStatus.set(row.TABLE_NAME, true));
         schemaStatusAt = Date.now();
       }
@@ -173,16 +371,16 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
       if (missing.length) {
         res.status(503).json({
           success: false,
-          code: "VARIANT_COMBO_SCHEMA_REQUIRED",
-          message: "Variant và Combo chưa được kích hoạt trong cơ sở dữ liệu",
+          code: "VARIANT_SCHEMA_REQUIRED",
+          message: "Variant chưa được kích hoạt trong cơ sở dữ liệu",
           missing_schema: missing,
         });
         return false;
       }
       return true;
     } catch (error) {
-      console.error("Lỗi kiểm tra schema Variant/Combo:", error.code || "UNKNOWN");
-      res.status(503).json({ success: false, message: "Không thể xác minh schema Variant/Combo" });
+      console.error("Lỗi kiểm tra schema Variant:", error.code || "UNKNOWN");
+      res.status(503).json({ success: false, message: "Không thể xác minh schema Variant" });
       return false;
     }
   }
@@ -217,12 +415,12 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     if (!variantIds.length) return new Map();
     const [rows] = await executor.execute(
       `SELECT mapping.variant_id, mapping.option_group_id, mapping.option_value_id,
-              groups.name AS option_name, option_values.value AS option_value
+              option_group.name AS option_name, option_values.value AS option_value
        FROM product_variant_option_values mapping
-       INNER JOIN product_option_groups groups ON groups.id = mapping.option_group_id
+       INNER JOIN product_option_groups option_group ON option_group.id = mapping.option_group_id
        INNER JOIN product_option_values option_values ON option_values.id = mapping.option_value_id
        WHERE mapping.variant_id IN (${variantIds.map(() => "?").join(",")})
-       ORDER BY mapping.variant_id, groups.sort_order, groups.id`,
+       ORDER BY mapping.variant_id, option_group.sort_order, option_group.id`,
       variantIds,
     );
     const result = new Map();
@@ -239,174 +437,39 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     return result;
   }
 
-  async function publicCombo(executor, comboId) {
+  async function readProductOptionGroups(executor, productId, activeOnly = false) {
+    const [attributeDefinitionTables] = await executor.execute(
+      `SELECT TABLE_NAME FROM information_schema.TABLES
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'product_attribute_definitions'`,
+    );
+    const hasAttributeDefinitions = attributeDefinitionTables.length > 0;
+    const attributeFlag = hasAttributeDefinitions
+      ? "COALESCE(attribute_definition.is_variant_option, 1)"
+      : "1";
+    const attributeJoin = hasAttributeDefinitions
+      ? "LEFT JOIN product_attribute_definitions attribute_definition ON attribute_definition.name = option_group.name"
+      : "";
+    const activeFilter = activeOnly ? " AND option_group.is_active = 1" : "";
     const [rows] = await executor.execute(
-      `SELECT c.id AS combo_id, c.combo_type, c.is_active, r.id AS revision_id,
-              r.revision_no, r.name, r.description, r.image, r.pricing_mode,
-              r.fixed_price, r.discount_value, r.starts_at, r.ends_at
-       FROM combos c
-       INNER JOIN combo_revisions r
-         ON r.id = c.current_revision_id AND r.combo_id = c.id
-       WHERE c.id = ? AND c.is_active = 1 AND r.is_published = 1
-         AND (r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(3))
-         AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(3))
-       LIMIT 1`,
-      [comboId],
+      `SELECT option_group.id, option_group.product_id, option_group.name,
+              option_group.is_required, option_group.sort_order, option_group.is_active,
+              ${attributeFlag} AS is_variant_option
+       FROM product_option_groups option_group
+       ${attributeJoin}
+       WHERE option_group.product_id = ?${activeFilter}
+       ORDER BY option_group.sort_order, option_group.id`,
+      [productId],
     );
-    if (!rows.length) throw new RouteError(404, "Combo không còn khả dụng");
-    const combo = rows[0];
-    combo.combo_id = Number(combo.combo_id);
-    combo.revision_id = Number(combo.revision_id);
-    combo.revision_no = Number(combo.revision_no);
-    if (combo.combo_type === "fixed") {
-      const [components] = await executor.execute(
-        `SELECT i.variant_id, i.quantity_per_bundle, p.id AS product_id, p.name AS product_name,
-                p.category, p.image, p.active AS product_active,
-                v.sku, v.price, v.stock, v.is_active
-         FROM combo_items i
-         INNER JOIN product_variants v ON v.id = i.variant_id
-         INNER JOIN products p ON p.id = v.product_id
-         WHERE i.combo_revision_id = ? ORDER BY i.sort_order, i.variant_id`,
-        [combo.revision_id],
-      );
-      combo.components = components.map((item) => ({
-        variant_id: Number(item.variant_id),
-        product_id: Number(item.product_id),
-        product_name: item.product_name,
-        category: item.category,
-        image: item.image,
-        sku: item.sku,
-        unit_price: Number(item.price),
-        stock: Number(item.stock),
-        active: Boolean(item.is_active && item.product_active),
-        quantity_per_bundle: Number(item.quantity_per_bundle),
-      }));
-      const options = await readVariantOptions(executor, combo.components.map((item) => item.variant_id));
-      combo.components.forEach((item) => { item.options = options.get(item.variant_id) || []; });
-      combo.rules = null;
-      combo.eligible_variants = [];
-    } else {
-      const [[rules]] = await executor.execute(
-        "SELECT min_items, max_items, min_distinct_variants, max_distinct_variants FROM combo_rules WHERE combo_revision_id = ?",
-        [combo.revision_id],
-      );
-      const [eligible] = await executor.execute(
-        `SELECT e.variant_id, e.min_quantity_per_bundle, e.max_quantity_per_bundle,
-                v.sku, v.price, v.stock, v.is_active, p.id AS product_id, p.name AS product_name,
-                p.category, p.image, p.active AS product_active
-         FROM combo_eligible_variants e
-         INNER JOIN product_variants v ON v.id = e.variant_id
-         INNER JOIN products p ON p.id = v.product_id
-         WHERE e.combo_revision_id = ? ORDER BY e.sort_order, e.variant_id`,
-        [combo.revision_id],
-      );
-      combo.components = [];
-      combo.rules = rules ? {
-        min_items: Number(rules.min_items),
-        max_items: Number(rules.max_items),
-        min_distinct_variants: Number(rules.min_distinct_variants),
-        max_distinct_variants: Number(rules.max_distinct_variants),
-      } : null;
-      combo.eligible_variants = eligible.map((item) => ({
-        variant_id: Number(item.variant_id),
-        product_id: Number(item.product_id),
-        product_name: item.product_name,
-        category: item.category,
-        image: item.image,
-        sku: item.sku,
-        unit_price: Number(item.price),
-        stock: Number(item.stock),
-        active: Boolean(item.is_active && item.product_active),
-        min_quantity_per_bundle: Number(item.min_quantity_per_bundle),
-        max_quantity_per_bundle: item.max_quantity_per_bundle == null ? null : Number(item.max_quantity_per_bundle),
-      }));
-      const options = await readVariantOptions(executor, combo.eligible_variants.map((item) => item.variant_id));
-      combo.eligible_variants.forEach((item) => { item.options = options.get(item.variant_id) || []; });
-    }
-    if (combo.combo_type === "fixed") {
-      const evaluated = resolveComboSelection(combo, []);
-      combo.unit_price = evaluated.unit_price;
-      combo.available = combo.components.every((item) =>
-        item.active && item.stock >= item.quantity_per_bundle,
-      );
-      combo.unavailable_reason = combo.available ? "" : "Có thành phần Combo không đủ tồn kho hoặc đã ngừng kinh doanh.";
-    } else {
-      combo.unit_price = null;
-      combo.available = Boolean(combo.eligible_variants.some((item) => item.active && item.stock > 0));
-      combo.unavailable_reason = combo.available ? "" : "Không có Variant thành phần đang kinh doanh.";
-    }
-    return combo;
+    return rows.map((row) => ({
+      ...row,
+      id: Number(row.id),
+      product_id: Number(row.product_id),
+      is_required: Boolean(row.is_required),
+      is_active: Boolean(row.is_active),
+      is_variant_option: Boolean(row.is_variant_option),
+    }));
   }
 
-  function resolveComboSelection(combo, requested) {
-    let components;
-    if (combo.combo_type === "fixed") {
-      components = combo.components.map((item) => ({
-        ...item,
-        quantity_per_bundle: item.quantity_per_bundle,
-      }));
-    } else {
-      if (!Array.isArray(requested) || !requested.length) {
-        throw new RouteError(400, "Vui lòng chọn thành phần cho Custom Combo");
-      }
-      const eligible = new Map(combo.eligible_variants.map((item) => [item.variant_id, item]));
-      const seen = new Set();
-      components = requested.map((choice) => {
-        const variantId = positiveId(choice?.variant_id, "Mã Variant thành phần");
-        const quantity = positiveId(choice?.quantity_per_bundle, "Số lượng thành phần");
-        if (quantity > 1000000) throw new RouteError(400, "Số lượng thành phần vượt giới hạn cho phép");
-        const variant = eligible.get(variantId);
-        if (!variant || seen.has(variantId)) throw new RouteError(400, "Lựa chọn Variant không thuộc revision Combo hoặc bị trùng");
-        if (quantity < variant.min_quantity_per_bundle ||
-            (variant.max_quantity_per_bundle !== null && quantity > variant.max_quantity_per_bundle)) {
-          throw new RouteError(400, `Số lượng ${variant.product_name} không nằm trong giới hạn cho phép`);
-        }
-        seen.add(variantId);
-        return { ...variant, quantity_per_bundle: quantity };
-      });
-      const rules = combo.rules;
-      const total = components.reduce((sum, item) => sum + item.quantity_per_bundle, 0);
-      if (!rules || total < rules.min_items || total > rules.max_items ||
-          components.length < rules.min_distinct_variants ||
-          components.length > rules.max_distinct_variants) {
-        throw new RouteError(400, "Lựa chọn chưa đáp ứng giới hạn số món hoặc số loại Variant");
-      }
-    }
-
-    const componentsTotal = components.reduce(
-      (sum, item) => sum + moneyCents(item.unit_price, "Giá thành phần") * BigInt(item.quantity_per_bundle),
-      0n,
-    );
-    let unitPrice = componentsTotal;
-    if (combo.pricing_mode === "fixed_price") {
-      unitPrice = moneyCents(combo.fixed_price, "Giá Combo");
-    } else if (combo.pricing_mode === "percent_off") {
-      const discountBasis = moneyCents(combo.discount_value, "Mức giảm");
-      unitPrice = componentsTotal - (componentsTotal * discountBasis / 10000n);
-    } else if (combo.pricing_mode === "fixed_discount") {
-      const discount = moneyCents(combo.discount_value, "Mức giảm");
-      unitPrice = componentsTotal > discount ? componentsTotal - discount : 0n;
-    }
-    if (unitPrice > 999999999999n) {
-      throw new RouteError(400, "Giá một bộ Combo vượt giới hạn dữ liệu");
-    }
-    return {
-      components,
-      unit_price: Number(unitPrice) / 100,
-      unit_price_cents: unitPrice,
-    };
-  }
-
-  function comboLineKey(comboId, revisionId, components) {
-    const selection = components
-      .slice()
-      .sort((left, right) => left.variant_id - right.variant_id)
-      .map((item) => `${item.variant_id}:${item.quantity_per_bundle}`)
-      .join(",");
-    return lineHash(`combo:${comboId}:${revisionId}:${selection}`);
-  }
-
-  // API công khai đọc các tổ hợp Variant đang kinh doanh để trang chi tiết cập nhật giá/tồn/ảnh.
   router.get("/api/products/:productId/variants", async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -447,13 +510,16 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
         if (!(await requireTables([...TABLES.variants, ...TABLES.cart], res))) return;
         try {
           const [rows] = await pool.execute(
-            `SELECT c.id AS cart_item_id, c.product_id, c.variant_id, c.quantity,
-                    c.bundle_quantity,
+            `SELECT c.id AS cart_item_id,
+                    COALESCE(c.product_id, v.product_id) AS product_id,
+                    c.variant_id, c.quantity,
                     c.unit_price_snapshot, c.item_snapshot, c.availability_state,
                     v.sku, v.price, v.stock, v.is_active AS variant_active,
                     p.name, p.category, p.image, p.active AS product_active
              FROM cart_items c
-             LEFT JOIN product_variants v ON v.id = c.variant_id
+             LEFT JOIN product_variants v
+               ON v.id = c.variant_id
+                  AND (c.product_id IS NULL OR v.product_id = c.product_id)
              LEFT JOIN products p ON p.id = COALESCE(c.product_id, v.product_id)
              WHERE c.user_id = ? AND c.item_type = 'variant'
              ORDER BY c.created_at, c.id`,
@@ -461,12 +527,41 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
           );
           const variantIds = rows.map((row) => Number(row.variant_id)).filter(Number.isSafeInteger);
           const options = await readVariantOptions(pool, variantIds);
+          const cartProductIds = [...new Set(
+            rows.map((row) => Number(row.product_id)).filter(Number.isSafeInteger),
+          )];
+          const catalogByProduct = new Map();
+          if (cartProductIds.length) {
+            const [catalogRows] = await pool.execute(
+              `SELECT v.id, v.product_id, v.sku, v.price, v.stock, v.is_default,
+                      v.is_active, v.combination_hash,
+                      COUNT(mapping.option_value_id) AS option_count
+               FROM product_variants v
+               LEFT JOIN product_variant_option_values mapping
+                 ON mapping.variant_id = v.id AND mapping.product_id = v.product_id
+               WHERE v.product_id IN (${cartProductIds.map(() => "?").join(",")})
+               GROUP BY v.id, v.product_id, v.sku, v.price, v.stock, v.is_default,
+                        v.is_active, v.combination_hash`,
+              cartProductIds,
+            );
+            for (const variant of catalogRows) {
+              const productId = Number(variant.product_id);
+              const variants = catalogByProduct.get(productId) || [];
+              variants.push(variant);
+              catalogByProduct.set(productId, variants);
+            }
+          }
           const data = rows.map((row) => {
             const snapshot = row.item_snapshot && typeof row.item_snapshot === "object"
               ? row.item_snapshot
               : {};
             const changed = row.price != null && String(row.price) !== String(row.unit_price_snapshot);
-            const unavailable = !row.variant_id || !row.product_active || !row.variant_active;
+            const variantSelectionAllowed = isAllowedVariantSelection(
+              catalogByProduct.get(Number(row.product_id)) || [],
+              row.variant_id,
+            );
+            const unavailable = !row.variant_id || !row.product_active ||
+              !row.variant_active || !variantSelectionAllowed;
             const item = {
               ...snapshot,
               id: Number(row.product_id || snapshot.product_id),
@@ -482,9 +577,16 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
               category: row.category || snapshot.category || "",
               image: row.image || snapshot.image || null,
               options: options.get(Number(row.variant_id)) || snapshot.options || [],
+              variant_name: (options.get(Number(row.variant_id)) || snapshot.options || [])
+                .map((option) => `${option.name}: ${option.value}`)
+                .join(" · ") || "Mặc định",
               price_changed: changed,
               unavailable,
-              unavailableReason: unavailable ? "Variant hoặc sản phẩm hiện không còn kinh doanh." : "",
+              unavailableReason: unavailable
+                ? variantSelectionAllowed
+                  ? "Variant hoặc sản phẩm hiện không còn kinh doanh."
+                  : "Variant đã lưu không khớp với phân loại thực tế của sản phẩm."
+                : "",
               cart_item_id: Number(row.cart_item_id),
             };
             if (changed) item.price_confirmation_token = priceToken(req.user.id, row.variant_id, row.price);
@@ -493,39 +595,84 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
 
           const [legacyRows] = await pool.execute(
             `SELECT ci.product_id, ci.quantity, p.name, p.category, p.image, p.active,
-                    p.price AS legacy_price, p.stock AS legacy_stock,
-                    v.id AS variant_id, v.sku, v.price AS variant_price, v.stock AS variant_stock
+                    p.price AS legacy_price, p.stock AS legacy_stock
              FROM user_cart_items ci
              INNER JOIN products p ON p.id = ci.product_id
-             LEFT JOIN product_variants v ON v.product_id = p.id AND v.is_default = 1
              WHERE ci.user_id = ? ORDER BY ci.created_at, ci.product_id`,
             [req.user.id],
           );
+          const legacyProductIds = [...new Set(legacyRows.map((row) => Number(row.product_id)))];
+          const legacyVariants = new Map();
+          if (legacyProductIds.length) {
+            const [variantRows] = await pool.execute(
+              `SELECT v.id, v.product_id, v.sku, v.price, v.stock, v.is_default,
+                      v.is_active, v.combination_hash,
+                      COUNT(mapping.option_value_id) AS option_count
+               FROM product_variants v
+               LEFT JOIN product_variant_option_values mapping
+                 ON mapping.variant_id = v.id AND mapping.product_id = v.product_id
+               WHERE v.product_id IN (${legacyProductIds.map(() => "?").join(",")})
+               GROUP BY v.id, v.product_id, v.sku, v.price, v.stock, v.is_default,
+                        v.is_active, v.combination_hash`,
+              legacyProductIds,
+            );
+            for (const variant of variantRows) {
+              const productId = Number(variant.product_id);
+              const variants = legacyVariants.get(productId) || [];
+              variants.push(variant);
+              legacyVariants.set(productId, variants);
+            }
+          }
+          const safeDefaults = new Map(
+            [...legacyVariants].map(([productId, variants]) => [
+              productId,
+              resolveSafeDefaultVariant(variants),
+            ]),
+          );
+          const legacyVariantIds = [...safeDefaults.values()]
+            .filter(Boolean)
+            .map((variant) => Number(variant.id));
+          const legacyOptions = await readVariantOptions(pool, legacyVariantIds);
           const byVariant = new Map(data.filter((item) => item.variant_id).map((item) => [item.variant_id, item]));
           for (const row of legacyRows) {
-            const variantId = row.variant_id == null ? null : Number(row.variant_id);
+            const productId = Number(row.product_id);
+            const safeDefault = safeDefaults.get(productId);
+            const variantId = safeDefault ? Number(safeDefault.id) : null;
             const existing = variantId ? byVariant.get(variantId) : null;
             if (existing) {
               existing.quantity += Number(row.quantity);
               continue;
             }
+            const needsReselection = !safeDefault;
             data.push({
-              id: Number(row.product_id),
-              _id: Number(row.product_id),
-              product_id: Number(row.product_id),
+              id: productId,
+              _id: productId,
+              product_id: productId,
               variant_id: variantId,
               quantity: Number(row.quantity),
-              price: Number(row.variant_price ?? row.legacy_price),
-              price_snapshot: Number(row.variant_price ?? row.legacy_price),
-              stock: Number(row.variant_stock ?? row.legacy_stock),
-              sku: row.sku || null,
+              price: Number(safeDefault?.price ?? row.legacy_price),
+              price_snapshot: Number(safeDefault?.price ?? row.legacy_price),
+              stock: Number(safeDefault?.stock ?? row.legacy_stock),
+              sku: safeDefault?.sku || null,
               name: row.name,
               category: row.category,
               image: row.image,
-              options: variantId ? options.get(variantId) || [] : [],
+              options: variantId ? legacyOptions.get(variantId) || [] : [],
+              variant_name: variantId
+                ? (legacyOptions.get(variantId) || [])
+                  .map((option) => `${option.name}: ${option.value}`)
+                  .join(" · ") || "Mặc định"
+                : null,
               active: Boolean(row.active),
-              unavailable: !row.active,
-              unavailableReason: row.active ? "" : "Sản phẩm hiện không kinh doanh.",
+              unavailable: !row.active || needsReselection,
+              unavailableReason: !row.active
+                ? "Sản phẩm hiện không kinh doanh."
+                : needsReselection
+                  ? hasRealClassifiedVariants(legacyVariants.get(productId) || [])
+                    ? "Sản phẩm có phân loại; vui lòng chọn Variant trên trang chi tiết."
+                    : "Không xác định an toàn được Variant mặc định; vui lòng tải lại giỏ hàng."
+                  : "",
+              ...(needsReselection ? { requires_reselection: true } : {}),
               legacy_cart: true,
             });
           }
@@ -544,8 +691,12 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
             throw new RouteError(400, "Giỏ hàng phải có tối đa 100 dòng");
           }
           const input = req.body.items.map((item, index) => {
-            if (item?.item_type === "combo" || item?.combo_id) {
-              throw new RouteError(400, `Dòng ${index + 1}: cần gửi Combo qua API Combo, không phải API Variant`);
+            if (item?.item_type !== undefined &&
+                !["product", "variant"].includes(item.item_type)) {
+              throw new RouteError(400, `Loại dòng hàng thứ ${index + 1} không hợp lệ`);
+            }
+            if (item?.item_type === "variant" && item.variant_id == null) {
+              throw new RouteError(400, `Variant thứ ${index + 1} không có mã hợp lệ`);
             }
             return {
               productId: item?.product_id == null ? null : positiveId(item.product_id, "Mã sản phẩm"),
@@ -599,21 +750,53 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
             if (!product) throw new RouteError(404, "Không tìm thấy sản phẩm");
             if (!product.active) throw new RouteError(409, `Sản phẩm “${product.name}” hiện không kinh doanh`);
           }
+          const candidatesByProduct = new Map();
+          if (productIds.length) {
+            const [candidateRows] = await connection.execute(
+              `SELECT v.id, v.product_id, v.sku, v.price, v.stock, v.is_default,
+                      v.is_active, v.combination_hash,
+                      COUNT(mapping.option_value_id) AS option_count
+               FROM product_variants v
+               LEFT JOIN product_variant_option_values mapping
+                 ON mapping.variant_id = v.id AND mapping.product_id = v.product_id
+               WHERE v.product_id IN (${productIds.map(() => "?").join(",")})
+               GROUP BY v.id, v.product_id, v.sku, v.price, v.stock, v.is_default,
+                        v.is_active, v.combination_hash
+               ORDER BY v.product_id, v.id`,
+              productIds,
+            );
+            for (const variant of candidateRows) {
+              const productId = Number(variant.product_id);
+              const candidates = candidatesByProduct.get(productId) || [];
+              candidates.push(variant);
+              candidatesByProduct.set(productId, candidates);
+            }
+          }
           const unresolved = input.filter((item) => item.variantId === null);
           if (unresolved.length) {
-            const unresolvedProductIds = [...new Set(unresolved.map((item) => item.productId))];
-            const [defaults] = await connection.execute(
-              `SELECT id, product_id FROM product_variants
-               WHERE is_default = 1 AND product_id IN (${unresolvedProductIds.map(() => "?").join(",")})
-               ORDER BY id`,
-              unresolvedProductIds,
-            );
-            const defaultByProduct = new Map(defaults.map((row) => [Number(row.product_id), Number(row.id)]));
             for (const item of unresolved) {
-              item.variantId = defaultByProduct.get(item.productId) || null;
-              if (item.variantId === null) {
-                throw new RouteError(409, "Sản phẩm chưa có Variant mặc định; vui lòng tải lại giỏ hàng");
+              const candidates = candidatesByProduct.get(item.productId) || [];
+              const safeDefault = resolveSafeDefaultVariant(candidates);
+              if (!safeDefault) {
+                throw new RouteError(
+                  409,
+                  hasRealClassifiedVariants(candidates)
+                    ? "Sản phẩm có phân loại; hãy chọn Variant trên trang chi tiết"
+                    : "Không xác định an toàn được Variant mặc định; vui lòng tải lại giỏ hàng",
+                );
               }
+              item.variantId = Number(safeDefault.id);
+            }
+          }
+          for (const item of input) {
+            if (!isAllowedVariantSelection(
+              candidatesByProduct.get(item.productId) || [],
+              item.variantId,
+            )) {
+              throw new RouteError(
+                409,
+                "Variant đã chọn không khớp với phân loại thực tế của sản phẩm",
+              );
             }
           }
           if (new Set(input.map((item) => item.variantId)).size !== input.length) {
@@ -664,19 +847,12 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
               options,
             };
             const lineKey = lineHash(`variant:${item.variantId}`);
-            const [cartResult] = await connection.execute(
-              `INSERT INTO cart_items
-               (user_id, item_type, product_id, variant_id, quantity, bundle_quantity, line_key,
-                unit_price_snapshot, item_snapshot, availability_state)
-               VALUES (?, 'variant', ?, ?, ?, 1, ?, ?, ?, 'available')`,
-              [req.user.id, variant.product_id, item.variantId, item.quantity, lineKey, variant.price, JSON.stringify(snapshot)],
-            );
             await connection.execute(
-              `INSERT INTO cart_item_components
-               (cart_item_id, component_no, variant_id, product_id, variant_sku_snapshot,
-                product_name_snapshot, product_image_snapshot, options_snapshot, quantity_per_bundle)
-               VALUES (?, 1, ?, ?, ?, ?, ?, ?, 1)`,
-              [cartResult.insertId, item.variantId, variant.product_id, variant.sku, variant.name, variant.image || variant.product_image, JSON.stringify(options)],
+              `INSERT INTO cart_items
+               (user_id, item_type, product_id, variant_id, quantity, line_key,
+                unit_price_snapshot, item_snapshot, availability_state)
+               VALUES (?, 'variant', ?, ?, ?, ?, ?, ?, 'available')`,
+              [req.user.id, variant.product_id, item.variantId, item.quantity, lineKey, variant.price, JSON.stringify(snapshot)],
             );
           }
           await connection.execute("DELETE FROM user_cart_items WHERE user_id = ?", [req.user.id]);
@@ -697,6 +873,9 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
                 stock: Number(variant.stock),
                 sku: variant.sku,
                 name: variant.name,
+                variant_name: (variant.options || [])
+                  .map((option) => `${option.name}: ${option.value}`)
+                  .join(" · ") || "Mặc định",
                 category: variant.category,
                 image: variant.image || variant.product_image,
                 options: variant.options || [],
@@ -711,256 +890,11 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
         }
       });
 
-  router.get("/api/cart/combos", authenticate, async (req, res) => {
-      if (!(await requireTables([...TABLES.combos, ...TABLES.cart, ...TABLES.variants], res))) return;
-      try {
-  const [rows] = await pool.execute(
-    `SELECT ci.id AS cart_item_id, ci.combo_id, ci.combo_revision_id,
-            ci.bundle_quantity, ci.unit_price_snapshot, ci.item_snapshot,
-            ci.availability_state, c.current_revision_id, c.is_active,
-            r.revision_no, r.is_published, r.starts_at, r.ends_at,
-            (c.is_active = 1 AND r.is_published = 1
-              AND (r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(3))
-              AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(3))) AS revision_effective
-     FROM cart_items ci
-     LEFT JOIN combos c ON c.id = ci.combo_id
-     LEFT JOIN combo_revisions r
-       ON r.id = ci.combo_revision_id AND r.combo_id = ci.combo_id
-     WHERE ci.user_id = ? AND ci.item_type = 'combo'
-     ORDER BY ci.created_at, ci.id`,
-    [req.user.id],
-  );
-  const data = rows.map((row) => {
-    let snapshot = row.item_snapshot;
-    if (typeof snapshot === "string") {
-      try { snapshot = JSON.parse(snapshot); } catch { snapshot = {}; }
-    }
-    const revisionExpired = !row.current_revision_id ||
-      Number(row.current_revision_id) !== Number(row.combo_revision_id);
-    const effective = Boolean(row.revision_effective && !revisionExpired);
-    return {
-      ...snapshot,
-      id: Number(row.combo_id),
-      _id: Number(row.combo_id),
-      item_type: "combo",
-      combo_id: Number(row.combo_id),
-      combo_revision_id: Number(row.combo_revision_id),
-      revision_no: row.revision_no == null ? snapshot.revision_no : Number(row.revision_no),
-      bundle_quantity: Number(row.bundle_quantity),
-      quantity: 1,
-      price: Number(row.unit_price_snapshot),
-      price_snapshot: Number(row.unit_price_snapshot),
-      availability_state: revisionExpired ? "revision_expired" : (effective ? "available" : "unavailable"),
-      unavailable: !effective,
-      unavailableReason: revisionExpired
-        ? "Combo đã có revision mới; giỏ hàng không tự chuyển revision."
-        : effective ? "" : "Combo hiện không còn khả dụng.",
-      cart_item_id: Number(row.cart_item_id),
-    };
-  });
-  for (const item of data) {
-    if (item.unavailable) continue;
-    const combo = await publicCombo(pool, item.combo_id);
-    const selection = resolveComboSelection(combo, (item.components || []).map((component) => ({
-      variant_id: component.variant_id,
-      quantity_per_bundle: component.quantity_per_bundle,
-    })));
-    item.components = selection.components;
-    item.price = selection.unit_price;
-    item.price_changed = moneyCents(String(selection.unit_price), "Giá Combo") !==
-      moneyCents(String(item.price_snapshot), "Giá Combo đã lưu");
-    const components = item.components;
-    for (const component of components) {
-      const requested = Number(component.quantity_per_bundle) * item.bundle_quantity;
-      if (!component.active || Number(component.stock) < requested) {
-        item.availability_state = "unavailable";
-        item.unavailable = true;
-        item.unavailableReason = `Thành phần ${component.product_name || ""} không đủ tồn kho hoặc đã ngừng kinh doanh.`;
-        break;
-      }
-    }
-  }
-  return res.json({ success: true, count: data.length, data });
-      } catch (error) {
-  return sendError(res, error, "Lỗi tải giỏ Combo:");
-      }
-  });
-
-  router.put("/api/cart/combos", authenticate, async (req, res) => {
-      if (!(await requireTables([...TABLES.combos, ...TABLES.cart, ...TABLES.variants], res))) return;
-      let connection;
-      try {
-  if (!Array.isArray(req.body?.items) || req.body.items.length > 100) {
-    throw new RouteError(400, "Giỏ Combo phải có tối đa 100 dòng");
-  }
-  const input = req.body.items.map((item) => {
-    const comboId = positiveId(item?.combo_id, "Mã Combo");
-    const revisionId = positiveId(item?.combo_revision_id, "Revision Combo");
-    const bundleQuantity = positiveId(item?.bundle_quantity, "Số bộ Combo");
-    if (bundleQuantity > 1000000) throw new RouteError(400, "Số bộ Combo vượt giới hạn cho phép");
-    const priceSnapshot = item?.price_snapshot == null
-      ? null : money(item.price_snapshot, "Giá Combo đã xác nhận");
-    const priceConfirmed = item?.price_confirmed === true;
-    const components = Array.isArray(item?.components)
-      ? item.components.map((component) => ({
-        variant_id: positiveId(component?.variant_id, "Mã Variant thành phần"),
-        quantity_per_bundle: positiveId(component?.quantity_per_bundle, "Số lượng thành phần"),
-      }))
-      : [];
-    if (components.some((component) =>
-      component.quantity_per_bundle > 1000000 ||
-      component.quantity_per_bundle * bundleQuantity > 4294967295)) {
-      throw new RouteError(400, "Số lượng tổng thành phần vượt giới hạn dữ liệu");
-    }
-    const lineKey = comboLineKey(comboId, revisionId, components);
-    return { comboId, revisionId, bundleQuantity, components, lineKey, priceSnapshot, priceConfirmed };
-  });
-  if (new Set(input.map((item) => item.lineKey.toString("hex"))).size !== input.length) {
-    throw new RouteError(400, "Các dòng Combo trùng cấu hình phải được gộp");
-  }
-
-  connection = await pool.getConnection();
-  await connection.beginTransaction();
-  const [storedRows] = await connection.execute(
-    `SELECT combo_id, combo_revision_id, line_key, unit_price_snapshot, item_snapshot
-     FROM cart_items WHERE user_id = ? AND item_type = 'combo' FOR UPDATE`,
-    [req.user.id],
-  );
-  const stored = new Map(storedRows.map((row) => [Buffer.from(row.line_key).toString("hex"), row]));
-  await connection.execute(
-    "DELETE FROM cart_items WHERE user_id = ? AND item_type = 'combo'",
-    [req.user.id],
-  );
-  const responseData = [];
-  for (const item of input) {
-    const [[revision]] = await connection.execute(
-      `SELECT c.combo_type, c.current_revision_id, c.is_active,
-              r.id AS revision_id, r.revision_no
-       FROM combos c INNER JOIN combo_revisions r
-         ON r.id = ? AND r.combo_id = c.id
-       WHERE c.id = ?`,
-      [item.revisionId, item.comboId],
-    );
-    if (!revision) throw new RouteError(404, "Không tìm thấy revision Combo");
-    const lineKeyHex = item.lineKey.toString("hex");
-    if (Number(revision.current_revision_id) !== item.revisionId) {
-      const previous = stored.get(lineKeyHex);
-      if (!previous) throw new RouteError(409, "Revision Combo đã thay đổi; không thể tự chuyển lựa chọn mới sang revision cũ");
-      await connection.execute(
-        `INSERT INTO cart_items
-         (user_id, item_type, combo_id, combo_revision_id, quantity, bundle_quantity,
-          line_key, unit_price_snapshot, item_snapshot, availability_state)
-         VALUES (?, 'combo', ?, ?, 1, ?, ?, ?, ?, 'revision_expired')`,
-        [req.user.id, item.comboId, item.revisionId, item.bundleQuantity, item.lineKey,
-          previous.unit_price_snapshot, previous.item_snapshot],
-      );
-      let previousSnapshot = previous.item_snapshot;
-      if (typeof previousSnapshot === "string") previousSnapshot = JSON.parse(previousSnapshot);
-      responseData.push({
-        ...previousSnapshot, id: item.comboId, _id: item.comboId, item_type: "combo",
-        combo_id: item.comboId, combo_revision_id: item.revisionId,
-        bundle_quantity: item.bundleQuantity, quantity: 1,
-        price: Number(previous.unit_price_snapshot),
-        price_snapshot: Number(previous.unit_price_snapshot),
-        availability_state: "revision_expired", unavailable: true,
-        unavailableReason: "Combo đã có revision mới; giỏ hàng không tự chuyển revision.",
-      });
-      continue;
-    }
-
-    const combo = await publicCombo(connection, item.comboId);
-    if (combo.revision_id !== item.revisionId || !revision.is_active) {
-      throw new RouteError(409, "Combo hiện không còn khả dụng");
-    }
-    const selection = resolveComboSelection(combo, item.components);
-    const storedPrice = stored.get(lineKeyHex)?.unit_price_snapshot;
-    const currentPrice = moneyCents(String(selection.unit_price), "Giá Combo");
-    const previousPriceChanged = storedPrice !== undefined &&
-      moneyCents(String(storedPrice), "Giá Combo đã lưu") !== currentPrice;
-    const submittedPriceMatches = item.priceSnapshot !== null &&
-      moneyCents(item.priceSnapshot, "Giá Combo đã xác nhận") === currentPrice;
-    if (previousPriceChanged && !(item.priceConfirmed && submittedPriceMatches)) {
-      throw new RouteError(409, "Giá Combo đã thay đổi; hãy xác nhận giá mới trước khi lưu giỏ");
-    }
-    const sortedVariantIds = selection.components.map((part) => part.variant_id).sort((a, b) => a - b);
-    for (const variantId of sortedVariantIds) {
-      const part = selection.components.find((component) => component.variant_id === variantId);
-      const requested = part.quantity_per_bundle * item.bundleQuantity;
-      const [[current]] = await connection.execute(
-        `SELECT v.stock, v.is_active AS variant_active, p.active AS product_active
-         FROM product_variants v INNER JOIN products p ON p.id = v.product_id
-         WHERE v.id = ? FOR UPDATE`,
-        [variantId],
-      );
-      if (!current || !current.variant_active || !current.product_active || Number(current.stock) < requested) {
-        throw new RouteError(409, `Thành phần Variant ${variantId} không đủ tồn kho`);
-      }
-    }
-    const snapshot = {
-      name: combo.name,
-      description: combo.description,
-      image: combo.image,
-      combo_type: combo.combo_type,
-      revision_no: combo.revision_no,
-      pricing_mode: combo.pricing_mode,
-      components: selection.components.map((part) => ({
-        variant_id: part.variant_id,
-        product_id: part.product_id,
-        product_name: part.product_name,
-        category: part.category,
-        image: part.image,
-        sku: part.sku,
-        unit_price: part.unit_price,
-        quantity_per_bundle: part.quantity_per_bundle,
-      })),
-    };
-    const [cartResult] = await connection.execute(
-      `INSERT INTO cart_items
-       (user_id, item_type, combo_id, combo_revision_id, quantity, bundle_quantity,
-        line_key, unit_price_snapshot, item_snapshot, availability_state)
-       VALUES (?, 'combo', ?, ?, 1, ?, ?, ?, ?, 'available')`,
-      [req.user.id, item.comboId, item.revisionId, item.bundleQuantity, item.lineKey,
-        selection.unit_price, JSON.stringify(snapshot)],
-    );
-    for (const [index, component] of selection.components.entries()) {
-      await connection.execute(
-        `INSERT INTO cart_item_components
-         (cart_item_id, component_no, variant_id, product_id, variant_sku_snapshot,
-          product_name_snapshot, product_image_snapshot, options_snapshot, quantity_per_bundle)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [cartResult.insertId, index + 1, component.variant_id, component.product_id,
-          component.sku || null, component.product_name, component.image || null,
-          JSON.stringify(component.options || []), component.quantity_per_bundle],
-      );
-    }
-    responseData.push({
-      ...snapshot, id: item.comboId, _id: item.comboId, item_type: "combo",
-      combo_id: item.comboId, combo_revision_id: item.revisionId,
-      bundle_quantity: item.bundleQuantity, quantity: 1,
-      price: selection.unit_price, price_snapshot: selection.unit_price,
-      availability_state: "available", unavailable: false, unavailableReason: "",
-    });
-  }
-  await connection.commit();
-  return res.json({ success: true, count: responseData.length, data: responseData });
-      } catch (error) {
-  await connection?.rollback().catch(() => {});
-  return sendError(res, error, "Lỗi lưu giỏ Combo:");
-      } finally {
-  connection?.release();
-      }
-  });
-
-  // API quản trị đọc cấu hình nhóm thuộc tính và giá trị có thể chọn của từng sản phẩm.
   router.get("/api/admin/products/:productId/options", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
       const productId = positiveId(req.params.productId, "Mã sản phẩm");
-      const [groups] = await pool.execute(
-        `SELECT id, product_id, name, is_required, sort_order, is_active
-         FROM product_option_groups WHERE product_id = ? ORDER BY sort_order, id`,
-        [productId],
-      );
+      const groups = await readProductOptionGroups(pool, productId);
       const [values] = await pool.execute(
         `SELECT id, option_group_id, product_id, value, sort_order, is_active
          FROM product_option_values WHERE product_id = ? ORDER BY option_group_id, sort_order, id`,
@@ -970,10 +904,6 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
         success: true,
         data: groups.map((group) => ({
           ...group,
-          id: Number(group.id),
-          product_id: Number(group.product_id),
-          is_required: Boolean(group.is_required),
-          is_active: Boolean(group.is_active),
           values: values.filter((value) => Number(value.option_group_id) === Number(group.id))
             .map((value) => ({ ...value, id: Number(value.id), option_group_id: Number(value.option_group_id), is_active: Boolean(value.is_active) })),
         })),
@@ -1054,6 +984,40 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     } catch (error) {
       await connection?.rollback().catch(() => {});
       return sendError(res, error, "Lỗi tạo nhóm thuộc tính:");
+    } finally {
+      connection?.release();
+    }
+  });
+
+  router.delete("/api/admin/options/:groupId", authenticate, adminOnly, async (req, res) => {
+    if (!(await requireTables(TABLES.variants, res))) return;
+    let connection;
+    try {
+      const groupId = positiveId(req.params.groupId, "Mã nhóm thuộc tính");
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      const [[group]] = await connection.execute(
+        "SELECT id, product_id FROM product_option_groups WHERE id = ? FOR UPDATE",
+        [groupId],
+      );
+      if (!group) throw new RouteError(404, "Không tìm thấy nhóm thuộc tính");
+      const [[referenced]] = await connection.execute(
+        `SELECT COUNT(*) AS total
+         FROM product_variant_option_values mapping
+         INNER JOIN product_option_values value ON value.id = mapping.option_value_id
+         WHERE mapping.option_group_id = ? AND value.option_group_id = ?`,
+        [groupId, groupId],
+      );
+      if (Number(referenced.total) > 0) {
+        throw new RouteError(409, "Nhóm thuộc tính đang được Variant sử dụng; hãy cập nhật hoặc xóa Variant liên quan trước");
+      }
+      await connection.execute("DELETE FROM product_option_values WHERE option_group_id = ?", [groupId]);
+      await connection.execute("DELETE FROM product_option_groups WHERE id = ?", [groupId]);
+      await connection.commit();
+      return res.json({ success: true, message: "Đã xóa nhóm thuộc tính" });
+    } catch (error) {
+      await connection?.rollback().catch(() => {});
+      return sendError(res, error, "Lỗi xóa nhóm thuộc tính:");
     } finally {
       connection?.release();
     }
@@ -1184,6 +1148,28 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  router.delete("/api/admin/options/values/:valueId", authenticate, adminOnly, async (req, res) => {
+    if (!(await requireTables(TABLES.variants, res))) return;
+    try {
+      const valueId = positiveId(req.params.valueId, "Mã giá trị thuộc tính");
+      const [[referenced]] = await pool.execute(
+        "SELECT COUNT(*) AS total FROM product_variant_option_values WHERE option_value_id = ?",
+        [valueId],
+      );
+      if (Number(referenced.total) > 0) {
+        throw new RouteError(409, "Giá trị đang được một Variant sử dụng; hãy cập nhật hoặc xóa Variant liên quan trước");
+      }
+      const [result] = await pool.execute(
+        "DELETE FROM product_option_values WHERE id = ?",
+        [valueId],
+      );
+      if (!result.affectedRows) throw new RouteError(404, "Không tìm thấy giá trị thuộc tính");
+      return res.json({ success: true, message: "Đã xóa giá trị thuộc tính" });
+    } catch (error) {
+      return sendError(res, error, "Lỗi xóa giá trị thuộc tính:");
+    }
+  });
+
   router.get("/api/admin/products/:productId/variants", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -1211,15 +1197,64 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
-  // API quản trị tạo Variant mới từ SKU, giá, trạng thái và tổ hợp option_value hợp lệ.
+  router.put("/api/admin/products/:productId/default-variant-price", authenticate, adminOnly, async (req, res) => {
+    if (!(await requireTables(TABLES.variants, res))) return;
+    let connection;
+    try {
+      const productId = positiveId(req.params.productId, "Mã sản phẩm");
+      if (!req.body || Object.keys(req.body).some((key) => key !== "price") ||
+          req.body.price === undefined) {
+        throw new RouteError(400, "Chỉ được gửi giá cần cập nhật");
+      }
+      const price = money(req.body.price, "Giá Variant");
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      const [[product]] = await connection.execute(
+        "SELECT id FROM products WHERE id = ? FOR UPDATE",
+        [productId],
+      );
+      if (!product) throw new RouteError(404, "Không tìm thấy sản phẩm");
+      const [variants] = await connection.execute(
+        `SELECT id, sku, is_default, is_active
+         FROM product_variants WHERE product_id = ? FOR UPDATE`,
+        [productId],
+      );
+      if (variants.some((variant) => !/^LEGACY-/i.test(String(variant.sku || "")))) {
+        throw new RouteError(409, "Sản phẩm có phân loại thực tế; hãy chỉnh giá riêng trong Quản lý phiên bản");
+      }
+      const defaults = variants.filter((variant) => Number(variant.is_default) === 1);
+      if (defaults.length !== 1 || Number(defaults[0].is_active) !== 1) {
+        throw new RouteError(409, "Không thể xác định duy nhất Variant mặc định đang kinh doanh");
+      }
+      const defaultVariant = defaults[0];
+      await connection.execute(
+        `UPDATE product_variants
+         SET price = ?
+         WHERE id = ? AND product_id = ? AND is_default = 1 AND is_active = 1`,
+        [price, defaultVariant.id, productId],
+      );
+      await connection.commit();
+      return res.json({
+        success: true,
+        message: "Đã cập nhật giá Variant mặc định",
+        data: { variant_id: Number(defaultVariant.id), price: Number(price) },
+      });
+    } catch (error) {
+      await connection?.rollback().catch(() => {});
+      return sendError(res, error, "Lỗi cập nhật giá Variant mặc định:");
+    } finally {
+      connection?.release();
+    }
+  });
+
+  // API quản trị tạo Variant mới từ giá, trạng thái và tổ hợp option_value hợp lệ.
   router.post("/api/admin/products/:productId/variants", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     let connection;
     try {
       const productId = positiveId(req.params.productId, "Mã sản phẩm");
       if (Object.hasOwn(req.body || {}, "stock")) throw new RouteError(400, "Tồn kho chỉ được cập nhật qua chức năng quản lý tồn kho");
-      const sku = text(req.body?.sku, "SKU", 100);
-      if (!/^[A-Za-z0-9._-]+$/.test(sku)) throw new RouteError(400, "SKU chỉ được gồm chữ ASCII, số, dấu chấm, gạch dưới hoặc gạch nối");
+      if (Object.hasOwn(req.body || {}, "sku")) throw new RouteError(400, "SKU do hệ thống tự tạo và không thể nhập");
       const price = money(req.body?.price, "Giá Variant");
       const rawImage = text(req.body?.image, "Ảnh Variant", 2048, false);
       const active = booleanValue(req.body?.is_active ?? true, "Trạng thái Variant");
@@ -1234,10 +1269,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
       const [[product]] = await connection.execute("SELECT id FROM products WHERE id = ? FOR UPDATE", [productId]);
       if (!product) throw new RouteError(404, "Không tìm thấy sản phẩm");
       const image = await resolveVariantProductImage(connection, productId, rawImage);
-      const [groups] = await connection.execute(
-        "SELECT id, is_required FROM product_option_groups WHERE product_id = ? AND is_active = 1",
-        [productId],
-      );
+      const groups = await readProductOptionGroups(connection, productId, true);
       const [values] = normalizedValueIds.length
         ? await connection.execute(
           `SELECT id, option_group_id FROM product_option_values
@@ -1249,23 +1281,21 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
       if (values.length !== normalizedValueIds.length) throw new RouteError(400, "Có giá trị thuộc tính không thuộc sản phẩm hoặc đã bị ẩn");
       const pairs = values.map((value) => ({ groupId: Number(value.option_group_id), valueId: Number(value.id) }));
       if (new Set(pairs.map((pair) => pair.groupId)).size !== pairs.length) throw new RouteError(400, "Mỗi nhóm thuộc tính chỉ được chọn một giá trị");
-      const selectedGroups = new Set(pairs.map((pair) => pair.groupId));
-      if (groups.some((group) => group.is_required && !selectedGroups.has(Number(group.id)))) {
-        throw new RouteError(400, "Cần chọn giá trị cho mọi nhóm thuộc tính bắt buộc");
-      }
-      if (pairs.some((pair) => !groups.some((group) => Number(group.id) === pair.groupId))) {
-        throw new RouteError(400, "Variant có giá trị thuộc nhóm thuộc tính không hoạt động");
-      }
+      validateVariantOptionSelection(groups, pairs);
+      const combinationHash = optionHash(pairs);
+      await assertVariantCombinationAvailable(connection, productId, combinationHash, pairs.length > 0);
       const [[count]] = await connection.execute("SELECT COUNT(*) AS total FROM product_variants WHERE product_id = ?", [productId]);
       const isDefault = makeDefault || Number(count.total) === 0;
       if (!active && isDefault) throw new RouteError(400, "Variant mặc định phải đang hoạt động");
       if (isDefault) await connection.execute("UPDATE product_variants SET is_default = 0 WHERE product_id = ? AND is_default = 1", [productId]);
-      const [insert] = await connection.execute(
-        `INSERT INTO product_variants
-         (product_id, sku, price, stock, image, combination_hash, is_default, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [productId, sku.toUpperCase(), price, 0, image, optionHash(pairs), isDefault ? 1 : 0, active],
-      );
+      const { result: insert, sku } = await insertVariantWithGeneratedSku(connection, {
+        productId,
+        price,
+        image,
+        combinationHash,
+        isDefault,
+        isActive: active,
+      });
       for (const pair of pairs) {
         await connection.execute(
           `INSERT INTO product_variant_option_values
@@ -1277,7 +1307,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
         );
       }
       await connection.commit();
-      return res.status(201).json({ success: true, data: { id: Number(insert.insertId), product_id: productId, sku: sku.toUpperCase(), price: Number(price), stock: 0, is_default: Boolean(isDefault), is_active: Boolean(active), options: pairs } });
+      return res.status(201).json({ success: true, data: { id: Number(insert.insertId), product_id: productId, sku, price: Number(price), stock: 0, is_default: Boolean(isDefault), is_active: Boolean(active), options: pairs } });
     } catch (error) {
       await connection?.rollback().catch(() => {});
       return sendError(res, error, "Lỗi tạo Variant:");
@@ -1291,17 +1321,13 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     let connection;
     try {
       const variantId = positiveId(req.params.variantId, "Mã Variant");
-      if (Object.hasOwn(req.body || {}, "stock") || Object.hasOwn(req.body || {}, "option_value_ids")) {
-        throw new RouteError(400, "Tồn kho và tổ hợp thuộc tính không được sửa qua API thông tin Variant");
+      if (Object.hasOwn(req.body || {}, "stock") ||
+          Object.hasOwn(req.body || {}, "option_value_ids") ||
+          Object.hasOwn(req.body || {}, "sku")) {
+        throw new RouteError(400, "SKU, tồn kho và tổ hợp thuộc tính không được sửa qua API thông tin Variant");
       }
       const updates = [];
       const values = [];
-      if (req.body?.sku !== undefined) {
-        const sku = text(req.body.sku, "SKU", 100);
-        if (!/^[A-Za-z0-9._-]+$/.test(sku)) throw new RouteError(400, "SKU không hợp lệ");
-        updates.push("sku = ?");
-        values.push(sku.toUpperCase());
-      }
       if (req.body?.price !== undefined) {
         updates.push("price = ?");
         values.push(money(req.body.price, "Giá Variant"));
@@ -1354,6 +1380,100 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     } catch (error) {
       await connection?.rollback().catch(() => {});
       return sendError(res, error, "Lỗi cập nhật Variant:");
+    } finally {
+      connection?.release();
+    }
+  });
+
+  router.delete("/api/admin/variants/:variantId", authenticate, adminOnly, async (req, res) => {
+    if (!(await requireTables(TABLES.variants, res))) return;
+    let connection;
+    try {
+      const variantId = positiveId(req.params.variantId, "Mã Variant");
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      await assertVariantDeletionSchema(connection);
+      const [[variantReference]] = await connection.execute(
+        "SELECT id, product_id FROM product_variants WHERE id = ?",
+        [variantId],
+      );
+      if (!variantReference) throw new RouteError(404, "Không tìm thấy Variant");
+      const [[product]] = await connection.execute(
+        "SELECT id FROM products WHERE id = ? FOR UPDATE",
+        [variantReference.product_id],
+      );
+      if (!product) throw new RouteError(409, "Không thể xác minh sản phẩm của Variant; chưa xóa");
+      const [[variant]] = await connection.execute(
+        `SELECT id, product_id, sku, combination_hash, is_default, is_active
+         FROM product_variants WHERE id = ? AND product_id = ? FOR UPDATE`,
+        [variantId, variantReference.product_id],
+      );
+      if (!variant) throw new RouteError(404, "Không tìm thấy Variant");
+
+      const referenceCounts = new Map();
+      for (const reference of VARIANT_DELETE_REFERENCE_TABLES) {
+        const [[count]] = await connection.execute(
+          `SELECT COUNT(*) AS total FROM \`${reference.table}\` WHERE variant_id = ?`,
+          [variantId],
+        );
+        const total = Number(count?.total);
+        if (!Number.isSafeInteger(total) || total < 0) {
+          throw new RouteError(503, "Không thể xác minh đầy đủ tham chiếu Variant; chưa xóa");
+        }
+        referenceCounts.set(reference.table, total);
+      }
+
+      if (isLegacyVariant(variant)) {
+        throw new RouteError(409, "Variant LEGACY được bảo toàn và không thể xóa");
+      }
+      const blockingReference = VARIANT_DELETE_REFERENCE_TABLES.find(
+        (reference) => reference.table !== "product_variant_option_values" &&
+          referenceCounts.get(reference.table) > 0,
+      );
+      if (blockingReference) throw new RouteError(409, blockingReference.message);
+
+      const [productVariants] = await connection.execute(
+        `SELECT id, is_default, is_active
+         FROM product_variants WHERE product_id = ? FOR UPDATE`,
+        [variant.product_id],
+      );
+      const remainingVariants = productVariants.filter(
+        (item) => String(item.id) !== String(variantId),
+      );
+      if (Number(variant.is_default) === 1) {
+        throw new RouteError(409, "Không thể xóa Variant mặc định; hãy chọn Variant mặc định thay thế trước");
+      }
+      if (!remainingVariants.length) {
+        throw new RouteError(409, "Không thể xóa Variant cuối cùng của sản phẩm");
+      }
+      const activeDefaults = remainingVariants.filter(
+        (item) => Number(item.is_default) === 1 && Number(item.is_active) === 1,
+      );
+      if (activeDefaults.length !== 1) {
+        throw new RouteError(409, "Sản phẩm phải còn đúng một Variant mặc định đang kinh doanh");
+      }
+      const optionMappingCount = referenceCounts.get("product_variant_option_values");
+      if (optionMappingCount > 0) {
+        const [mappingResult] = await connection.execute(
+          "DELETE FROM product_variant_option_values WHERE variant_id = ? AND product_id = ?",
+          [variantId, variant.product_id],
+        );
+        if (mappingResult.affectedRows !== optionMappingCount) {
+          throw new RouteError(409, "Không thể xác nhận xóa liên kết phân loại; dữ liệu Variant được giữ nguyên");
+        }
+      }
+      const [result] = await connection.execute(
+        "DELETE FROM product_variants WHERE id = ? AND product_id = ?",
+        [variantId, variant.product_id],
+      );
+      if (result.affectedRows !== 1) {
+        throw new RouteError(409, "Không thể xác nhận xóa Variant; dữ liệu được giữ nguyên");
+      }
+      await connection.commit();
+      return res.json({ success: true, message: "Đã xóa Variant" });
+    } catch (error) {
+      await connection?.rollback().catch(() => {});
+      return sendError(res, error, "Lỗi xóa Variant:");
     } finally {
       connection?.release();
     }
@@ -1482,349 +1602,15 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
-  router.get("/api/combos", async (req, res) => {
-    if (!(await requireTables([...TABLES.combos, ...TABLES.variants], res))) return;
-    try {
-      const [rows] = await pool.execute(
-        `SELECT c.id FROM combos c
-         INNER JOIN combo_revisions r ON r.id = c.current_revision_id AND r.combo_id = c.id
-         WHERE c.is_active = 1 AND r.is_published = 1
-           AND (r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(3))
-           AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(3))
-         ORDER BY c.id DESC`,
-      );
-      const data = [];
-      for (const row of rows) data.push(await publicCombo(pool, Number(row.id)));
-      return res.json({ success: true, count: data.length, data });
-    } catch (error) {
-      return sendError(res, error, "Lỗi tải Combo:");
-    }
-  });
-
-  router.get("/api/combos/:comboId", async (req, res) => {
-    if (!(await requireTables([...TABLES.combos, ...TABLES.variants], res))) return;
-    try {
-      return res.json({ success: true, data: await publicCombo(pool, positiveId(req.params.comboId, "Mã Combo")) });
-    } catch (error) {
-      return sendError(res, error, "Lỗi tải chi tiết Combo:");
-    }
-  });
-
-  router.get("/api/admin/combos", authenticate, adminOnly, async (req, res) => {
-    if (!(await requireTables(TABLES.combos, res))) return;
-    try {
-      const [rows] = await pool.execute(
-        `SELECT c.id AS combo_id, c.combo_type, c.is_active,
-                r.id AS revision_id, r.revision_no, r.name, r.description,
-                r.image, r.pricing_mode, r.fixed_price, r.discount_value,
-                r.is_published, r.starts_at, r.ends_at
-         FROM combos c
-         LEFT JOIN combo_revisions r
-           ON r.id = c.current_revision_id AND r.combo_id = c.id
-         ORDER BY c.id DESC`,
-      );
-      return res.json({
-        success: true,
-        count: rows.length,
-        data: rows.map((row) => ({
-          ...row,
-          combo_id: Number(row.combo_id),
-          revision_id: row.revision_id == null ? null : Number(row.revision_id),
-          revision_no: row.revision_no == null ? null : Number(row.revision_no),
-          is_active: Boolean(row.is_active),
-          is_published: Boolean(row.is_published),
-        })),
-      });
-    } catch (error) {
-      return sendError(res, error, "Lỗi tải danh sách Combo Admin:");
-    }
-  });
-
-  router.get("/api/admin/combos/:comboId", authenticate, adminOnly, async (req, res) => {
-    if (!(await requireTables([...TABLES.combos, ...TABLES.variants], res))) return;
-    try {
-      const comboId = positiveId(req.params.comboId, "Mã Combo");
-      const [[combo]] = await pool.execute(
-        `SELECT c.id AS combo_id, c.combo_type, c.is_active,
-                r.id AS revision_id, r.revision_no, r.name, r.description,
-                r.image, r.pricing_mode, r.fixed_price, r.discount_value,
-                r.is_published, r.starts_at, r.ends_at
-         FROM combos c LEFT JOIN combo_revisions r
-           ON r.id = c.current_revision_id AND r.combo_id = c.id
-         WHERE c.id = ?`,
-        [comboId],
-      );
-      if (!combo) throw new RouteError(404, "Không tìm thấy Combo");
-      const revisions = [];
-      const [revisionRows] = await pool.execute(
-        `SELECT id, revision_no, name, description, image, pricing_mode, fixed_price, discount_value,
-                is_published, starts_at, ends_at, created_at
-         FROM combo_revisions WHERE combo_id = ? ORDER BY revision_no DESC`,
-        [comboId],
-      );
-      for (const revision of revisionRows) {
-        const revisionId = Number(revision.id);
-        const [items] = await pool.execute(
-          `SELECT i.variant_id, i.quantity_per_bundle, v.product_id
-           FROM combo_items i INNER JOIN product_variants v ON v.id = i.variant_id
-           WHERE i.combo_revision_id = ? ORDER BY i.sort_order, i.variant_id`,
-          [revisionId],
-        );
-        const [[rules]] = await pool.execute(
-          `SELECT min_items, max_items, min_distinct_variants, max_distinct_variants
-           FROM combo_rules WHERE combo_revision_id = ?`,
-          [revisionId],
-        );
-        const [eligible] = await pool.execute(
-          `SELECT e.variant_id, e.min_quantity_per_bundle, e.max_quantity_per_bundle,
-                  v.product_id
-           FROM combo_eligible_variants e
-           INNER JOIN product_variants v ON v.id = e.variant_id
-           WHERE e.combo_revision_id = ? ORDER BY e.sort_order, e.variant_id`,
-          [revisionId],
-        );
-        revisions.push({
-          ...revision,
-          id: revisionId,
-          revision_no: Number(revision.revision_no),
-          items: items.map((item) => ({
-            variant_id: Number(item.variant_id),
-            product_id: Number(item.product_id),
-            quantity_per_bundle: Number(item.quantity_per_bundle),
-          })),
-          rules: rules ? {
-            min_items: Number(rules.min_items),
-            max_items: Number(rules.max_items),
-            min_distinct_variants: Number(rules.min_distinct_variants),
-            max_distinct_variants: Number(rules.max_distinct_variants),
-          } : null,
-          eligible_variants: eligible.map((item) => ({
-            variant_id: Number(item.variant_id),
-            product_id: Number(item.product_id),
-            min_quantity_per_bundle: Number(item.min_quantity_per_bundle),
-            max_quantity_per_bundle: item.max_quantity_per_bundle == null ? null : Number(item.max_quantity_per_bundle),
-          })),
-        });
-      }
-      return res.json({
-        success: true,
-        data: {
-          ...combo,
-          combo_id: Number(combo.combo_id),
-          revision_id: combo.revision_id == null ? null : Number(combo.revision_id),
-          is_active: Boolean(combo.is_active),
-          revisions,
-        },
-      });
-    } catch (error) {
-      return sendError(res, error, "Lỗi tải Combo Admin:");
-    }
-  });
-
-  async function writeComboRevision(connection, comboId, comboType, body, makeCurrent) {
-    const revision = body?.revision;
-    if (!revision || typeof revision !== "object" || Array.isArray(revision)) throw new RouteError(400, "Thiếu cấu hình revision Combo");
-    const name = text(revision.name, "Tên Combo", 255);
-    const description = text(revision.description, "Mô tả Combo", 65535, false);
-    const image = text(revision.image, "Ảnh Combo", 2048, false);
-    const pricingMode = revision.pricing_mode;
-    if (!["fixed_price", "component_total", "percent_off", "fixed_discount"].includes(pricingMode)) throw new RouteError(400, "Cách tính giá Combo không hợp lệ");
-    let fixedPrice = null;
-    let discountValue = null;
-    if (pricingMode === "fixed_price") fixedPrice = money(revision.fixed_price, "Giá Combo");
-    if (pricingMode === "percent_off") {
-      discountValue = money(revision.discount_value, "Mức giảm");
-      if (Number(discountValue) <= 0 || Number(discountValue) > 100) throw new RouteError(400, "Mức giảm phần trăm phải lớn hơn 0 và không quá 100");
-    }
-    if (pricingMode === "fixed_discount") {
-      discountValue = money(revision.discount_value, "Mức giảm");
-      if (Number(discountValue) <= 0) throw new RouteError(400, "Mức giảm phải lớn hơn 0");
-    }
-    const isPublished = booleanValue(revision.is_published ?? false, "Trạng thái phát hành");
-    const startsAt = revision.starts_at || null;
-    const endsAt = revision.ends_at || null;
-    for (const date of [startsAt, endsAt]) {
-      if (date !== null &&
-          (typeof date !== "string" ||
-            !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(date) ||
-            Number.isNaN(Date.parse(date)))) {
-        throw new RouteError(400, "Thời gian hiệu lực phải là ISO-8601 UTC hợp lệ");
-      }
-    }
-    const [[next]] = await connection.execute(
-      "SELECT COALESCE(MAX(revision_no), 0) + 1 AS revision_no FROM combo_revisions WHERE combo_id = ?",
-      [comboId],
-    );
-    const [revisionResult] = await connection.execute(
-      `INSERT INTO combo_revisions
-       (combo_id, revision_no, name, description, image, pricing_mode, fixed_price, discount_value, starts_at, ends_at, is_published, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [comboId, Number(next.revision_no), name, description, image, pricingMode, fixedPrice, discountValue, startsAt, endsAt, isPublished, body.admin_user_id],
-    );
-    const revisionId = Number(revisionResult.insertId);
-    if (comboType === "fixed") {
-      const items = revision.items;
-      if (!Array.isArray(items) || items.length < 1 || items.length > 100) throw new RouteError(400, "Fixed Combo phải có từ 1 đến 100 thành phần");
-      const seen = new Set();
-      for (const item of items) {
-        const variantId = positiveId(item?.variant_id, "Mã Variant thành phần");
-        const quantity = Number(item?.quantity_per_bundle);
-        if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000000 || seen.has(variantId)) throw new RouteError(400, "Thành phần Fixed Combo không hợp lệ hoặc bị trùng");
-        const [[variant]] = await connection.execute(
-          `SELECT v.id FROM product_variants v
-           INNER JOIN products p ON p.id = v.product_id
-           WHERE v.id = ? AND v.is_active = 1 AND p.active = 1 FOR UPDATE`,
-          [variantId],
-        );
-        if (!variant) throw new RouteError(400, "Combo chỉ nhận Variant đang kinh doanh");
-        seen.add(variantId);
-        await connection.execute(
-          "INSERT INTO combo_items (combo_revision_id, variant_id, quantity_per_bundle, sort_order) VALUES (?, ?, ?, ?)",
-          [revisionId, variantId, quantity, seen.size - 1],
-        );
-      }
-    } else {
-      const rules = revision.rules;
-      const eligible = revision.eligible_variants;
-      if (!rules || !Array.isArray(eligible) || eligible.length < 1 || eligible.length > 100) throw new RouteError(400, "Custom Combo cần giới hạn và danh sách Variant hợp lệ");
-      const minItems = Number(rules.min_items), maxItems = Number(rules.max_items);
-      const minDistinct = Number(rules.min_distinct_variants), maxDistinct = Number(rules.max_distinct_variants);
-      if (![minItems, maxItems, minDistinct, maxDistinct].every(Number.isSafeInteger) ||
-          minItems < 1 || maxItems < minItems || maxItems > 1000000 ||
-          minDistinct < 1 || maxDistinct < minDistinct ||
-          maxDistinct > eligible.length || minDistinct > maxItems || maxDistinct > maxItems) {
-        throw new RouteError(400, "Giới hạn tổng số món hoặc số loại Variant không hợp lệ");
-      }
-      await connection.execute(
-        "INSERT INTO combo_rules (combo_revision_id, min_items, max_items, min_distinct_variants, max_distinct_variants) VALUES (?, ?, ?, ?, ?)",
-        [revisionId, minItems, maxItems, minDistinct, maxDistinct],
-      );
-      const seen = new Set();
-      for (const [index, item] of eligible.entries()) {
-        const variantId = positiveId(item?.variant_id, "Mã Variant được phép");
-        const min = item.min_quantity_per_bundle === undefined ? 0 : Number(item.min_quantity_per_bundle);
-        const max = item.max_quantity_per_bundle == null ? null : Number(item.max_quantity_per_bundle);
-        if (!Number.isSafeInteger(min) || min < 0 || min > 1000000 ||
-            (max !== null && (!Number.isSafeInteger(max) || max < 1 || max > 1000000 || max < min)) ||
-            seen.has(variantId)) {
-          throw new RouteError(400, "Giới hạn lựa chọn Variant không hợp lệ hoặc bị trùng");
-        }
-        const [[variant]] = await connection.execute(
-          `SELECT v.id FROM product_variants v
-           INNER JOIN products p ON p.id = v.product_id
-           WHERE v.id = ? AND v.is_active = 1 AND p.active = 1 FOR UPDATE`,
-          [variantId],
-        );
-        if (!variant) throw new RouteError(400, "Combo chỉ nhận Variant đang kinh doanh");
-        seen.add(variantId);
-        await connection.execute(
-          "INSERT INTO combo_eligible_variants (combo_revision_id, variant_id, min_quantity_per_bundle, max_quantity_per_bundle, sort_order) VALUES (?, ?, ?, ?, ?)",
-          [revisionId, variantId, min, max, index],
-        );
-      }
-    }
-    if (makeCurrent) {
-      await connection.execute("UPDATE combos SET current_revision_id = ?, is_active = ? WHERE id = ?", [revisionId, isPublished, comboId]);
-    }
-    return { id: revisionId, revision_no: Number(next.revision_no), name };
-  }
-
-  router.post("/api/admin/combos", authenticate, adminOnly, async (req, res) => {
-    if (!(await requireTables([...TABLES.combos, ...TABLES.variants], res))) return;
-    let connection;
-    try {
-      const comboType = req.body?.combo_type;
-      if (!["fixed", "custom"].includes(comboType)) throw new RouteError(400, "Loại Combo không hợp lệ");
-      connection = await pool.getConnection();
-      await connection.beginTransaction();
-      const [comboResult] = await connection.execute("INSERT INTO combos (combo_type) VALUES (?)", [comboType]);
-      const comboId = Number(comboResult.insertId);
-      const revision = await writeComboRevision(connection, comboId, comboType, { ...req.body, admin_user_id: req.user.id }, true);
-      await connection.commit();
-      return res.status(201).json({ success: true, data: { combo_id: comboId, combo_type: comboType, current_revision: revision } });
-    } catch (error) {
-      await connection?.rollback().catch(() => {});
-      return sendError(res, error, "Lỗi tạo Combo:");
-    } finally {
-      connection?.release();
-    }
-  });
-
-  router.post("/api/admin/combos/:comboId/revisions", authenticate, adminOnly, async (req, res) => {
-    if (!(await requireTables([...TABLES.combos, ...TABLES.variants], res))) return;
-    let connection;
-    try {
-      const comboId = positiveId(req.params.comboId, "Mã Combo");
-      connection = await pool.getConnection();
-      await connection.beginTransaction();
-      const [[combo]] = await connection.execute("SELECT id, combo_type FROM combos WHERE id = ? FOR UPDATE", [comboId]);
-      if (!combo) throw new RouteError(404, "Không tìm thấy Combo");
-      const revision = await writeComboRevision(connection, comboId, combo.combo_type, { ...req.body, admin_user_id: req.user.id }, req.body?.revision?.is_published === true);
-      await connection.commit();
-      return res.status(201).json({ success: true, data: { combo_id: comboId, current_revision: revision } });
-    } catch (error) {
-      await connection?.rollback().catch(() => {});
-      return sendError(res, error, "Lỗi tạo revision Combo:");
-    } finally {
-      connection?.release();
-    }
-  });
-
-  router.post("/api/admin/combos/:comboId/revisions/:revisionId/publish", authenticate, adminOnly, async (req, res) => {
-    if (!(await requireTables(TABLES.combos, res))) return;
-    try {
-      const comboId = positiveId(req.params.comboId, "Mã Combo");
-      const revisionId = positiveId(req.params.revisionId, "Revision Combo");
-      const [result] = await pool.execute(
-        `UPDATE combos c INNER JOIN combo_revisions r
-           ON r.combo_id = c.id AND r.id = ?
-           SET r.is_published = 1, c.current_revision_id = r.id, c.is_active = 1
-           WHERE c.id = ?
-           AND (r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(3))
-           AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(3))`,
-        [revisionId, comboId],
-      );
-      if (!result.affectedRows) throw new RouteError(409, "Revision chưa phát hành hoặc không còn hiệu lực");
-      return res.json({ success: true, message: "Đã chuyển Combo sang revision được chọn" });
-    } catch (error) {
-      return sendError(res, error, "Lỗi phát hành revision Combo:");
-    }
-  });
-
-  router.delete("/api/admin/combos/:comboId", authenticate, adminOnly, async (req, res) => {
-    if (!(await requireTables(TABLES.combos, res))) return;
-    try {
-      const comboId = positiveId(req.params.comboId, "Mã Combo");
-      const [result] = await pool.execute("UPDATE combos SET is_active = 0 WHERE id = ?", [comboId]);
-      if (!result.affectedRows) throw new RouteError(404, "Không tìm thấy Combo");
-      return res.json({ success: true, message: "Đã ngừng kinh doanh Combo" });
-    } catch (error) {
-      return sendError(res, error, "Lỗi ngừng kinh doanh Combo:");
-    }
-  });
-
-  router.patch("/api/admin/combos/:comboId/active", authenticate, adminOnly, async (req, res) => {
-    if (!(await requireTables(TABLES.combos, res))) return;
-    try {
-      const comboId = positiveId(req.params.comboId, "Mã Combo");
-      const active = booleanValue(req.body?.is_active, "Trạng thái Combo");
-      const [result] = await pool.execute(
-        `UPDATE combos c INNER JOIN combo_revisions r
-           ON r.id = c.current_revision_id AND r.combo_id = c.id
-         SET c.is_active = ?
-         WHERE c.id = ? AND (? = 0 OR (r.is_published = 1
-           AND (r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(3))
-           AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(3))))`,
-        [active, comboId, active],
-      );
-      if (!result.affectedRows) throw new RouteError(409, "Combo chưa có revision phát hành hợp lệ");
-      return res.json({ success: true, message: "Đã cập nhật trạng thái Combo" });
-    } catch (error) {
-      return sendError(res, error, "Lỗi cập nhật trạng thái Combo:");
-    }
-  });
-
   return router;
 }
 
-module.exports = { createVariantComboRouter, verifyPriceToken };
+module.exports = {
+  createVariantComboRouter,
+  insertVariantWithGeneratedSku,
+  optionHash,
+  assertVariantCombinationAvailable,
+  duplicateConflictMessage,
+  validateVariantOptionSelection,
+  verifyPriceToken,
+};

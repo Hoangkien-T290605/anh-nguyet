@@ -1,3 +1,4 @@
+// Đối chiếu điều kiện trước và sau backfill Variant legacy, không chạy migration.
 const path = require("node:path");
 const mysql = require("../node_modules/mysql2/promise");
 require("../node_modules/dotenv").config({
@@ -21,6 +22,7 @@ function fail(message) {
 }
 
 function validateTarget(mode, database) {
+  // Chỉ chấp nhận database production đã định danh hoặc database test cô lập.
   if (mode === "production") {
     if (database !== PRODUCTION_DATABASE) fail("Production validation chỉ cho phép database anh_nguyet.");
   } else if (mode === "test") {
@@ -59,6 +61,7 @@ async function validateProducts(connection) {
 }
 
 async function getVariantCounts(connection) {
+  // So sánh từng Variant với chữ ký legacy để phát hiện dữ liệu không an toàn.
   const [[counts]] = await connection.execute(
     "SELECT COUNT(*) AS total FROM product_variants",
   );
@@ -107,11 +110,7 @@ async function getVariantCounts(connection) {
 async function getLegacyVariantReferenceCount(connection) {
   const references = [
     ["cart_items", "variant_id"],
-    ["cart_item_components", "variant_id"],
     ["order_items", "variant_id"],
-    ["order_item_components", "variant_id"],
-    ["combo_items", "variant_id"],
-    ["combo_eligible_variants", "variant_id"],
     ["inventory_movements", "variant_id"],
   ];
   let total = 0;

@@ -1,3 +1,4 @@
+-- Kiểm tra cấu trúc và số lượng dữ liệu tổng quát mà không hiển thị thông tin cá nhân.
 USE `anh_nguyet`;
 
 -- Danh sách bảng.

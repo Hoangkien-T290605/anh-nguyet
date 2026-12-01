@@ -6,27 +6,25 @@ const AUTH_KEY = "anh-nguyet-auth";
 const THEME_KEY = "anh-nguyet-theme";
 
 const navigationItems = [
-  { id: "dashboard", label: "Tổng quan", icon: "⌂", href: "admin-dashboard.html" },
-  { id: "products", label: "Quản lý sản phẩm", icon: "▧", href: "admin-products.html" },
-  { id: "categories", label: "Quản lý danh mục", icon: "▦", href: "admin-categories.html" },
-  { id: "orders", label: "Quản lý đơn hàng", icon: "▤", href: "admin-orders.html" },
-  { id: "customers", label: "Quản lý khách hàng", icon: "♙", href: "admin-customers.html" },
-  { id: "reviews", label: "Quản lý đánh giá", icon: "★", href: "admin-reviews.html" },
-  { id: "inventory", label: "Quản lý tồn kho", icon: "▣", href: "admin-inventory.html" },
-  { id: "shipping", label: "Cấu hình vận chuyển", icon: "⇢", href: "admin-shipping.html" },
-  { id: "vouchers", label: "Quản lý Voucher", icon: "%", href: "admin-vouchers.html" },
-  { id: "admin-users", label: "Quản lý tài khoản Admin", icon: "♧", href: "admin-admins.html" },
-  { id: "employees", label: "Quản lý nhân viên", icon: "♟", href: "admin-employees.html" },
+  { id: "dashboard", label: "Tổng quan", icon: "./assets/icon_tong_quan.png", href: "admin-dashboard.html" },
+  { id: "products", label: "Quản lý sản phẩm", icon: "./assets/icon_quan_ly_san_pham.png", href: "admin-products.html" },
+  { id: "categories", label: "Quản lý danh mục", icon: "./assets/icon_quan_ly_danh_muc.png", href: "admin-categories.html" },
+  { id: "orders", label: "Quản lý đơn hàng", icon: "./assets/icon_quan_ly_don_hang.png", href: "admin-orders.html" },
+  { id: "customers", label: "Quản lý khách hàng", icon: "./assets/icon_tai_khoan.png", href: "admin-customers.html" },
+  { id: "reviews", label: "Quản lý đánh giá", icon: "./assets/icon_quan_ly_danh_gia.png", href: "admin-reviews.html" },
+  { id: "inventory", label: "Quản lý tồn kho", icon: "./assets/icon_quan_ly_ton_kho.png", href: "admin-inventory.html" },
+  { id: "shipping", label: "Cấu hình vận chuyển", icon: "./assets/icon_setting.png", href: "admin-shipping.html" },
+  { id: "vouchers", label: "Quản lý Voucher", icon: "./assets/icon_quan_ly_voucher.png", href: "admin-vouchers.html" },
 ];
 
 const employeeNavigationItems = [
-  { id: "employee-dashboard", label: "Tổng quan", icon: "⌂", href: "employee-dashboard.html" },
-  { id: "employee-orders", label: "Đơn hàng", icon: "▤", href: "employee-orders.html" },
-  { id: "employee-inventory", label: "Tồn kho", icon: "▣", href: "employee-inventory.html" },
-  { id: "employee-customers", label: "Tra cứu khách hàng", icon: "♙", href: "employee-customers.html" },
-  { id: "employee-reviews", label: "Kiểm duyệt đánh giá", icon: "★", href: "employee-reviews.html" },
-  { id: "employee-vouchers", label: "Tra cứu Voucher", icon: "%", href: "employee-vouchers.html" },
-  { id: "employee-account", label: "Tài khoản của tôi", icon: "♧", href: "employee-account.html" },
+  { id: "employee-dashboard", label: "Tổng quan", icon: "./assets/icon_tong_quan.png", href: "employee-dashboard.html" },
+  { id: "employee-orders", label: "Đơn hàng", icon: "./assets/icon_don_hang.png", href: "employee-orders.html" },
+  { id: "employee-inventory", label: "Tồn kho", icon: "./assets/icon_quan_ly_ton_kho.png", href: "employee-inventory.html" },
+  { id: "employee-customers", label: "Tra cứu khách hàng", icon: "./assets/icon_tai_khoan.png", href: "employee-customers.html" },
+  { id: "employee-reviews", label: "Kiểm duyệt đánh giá", icon: "./assets/icon_quan_ly_danh_gia.png", href: "employee-reviews.html" },
+  { id: "employee-vouchers", label: "Tra cứu Voucher", icon: "./assets/icon_quan_ly_voucher.png", href: "employee-vouchers.html" },
+  { id: "employee-account", label: "Tài khoản của tôi", icon: "./assets/icon_tai_khoan.png", href: "employee-account.html" },
 ];
 
 function getInitials(name) {
@@ -69,16 +67,22 @@ export function mountAdminShell(user, activePage, portal = "admin") {
     </a>
     <nav class="admin-nav" aria-label="Điều hướng quản trị">
       ${items
-        .map((item) => `<a class="admin-nav-link" href="${item.href}" ${activePage === item.id ? 'aria-current="page"' : ""}><span class="admin-nav-icon" aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`)
+        .map((item) => `<a class="admin-nav-link" href="${item.href}" ${activePage === item.id ? 'aria-current="page"' : ""}><span class="admin-nav-icon" aria-hidden="true"><img src="${item.icon}" alt="" /></span><span>${item.label}</span></a>`)
         .join("")}
     </nav>
     <div class="admin-sidebar-bottom">
       <div class="admin-sidebar-account" aria-label="Tài khoản ${escapeHTML(fullName)}">
         ${avatarMarkup}
         <span class="admin-sidebar-account-info"><strong>${escapeHTML(fullName)}</strong><span class="admin-sidebar-account-role">${isEmployeePortal ? "Nhân viên" : "Quản trị viên"}</span><span class="admin-sidebar-account-email">${escapeHTML(user.email || "")}</span></span>
+        ${isEmployeePortal ? "" : `<button class="admin-account-settings" type="button" data-admin-settings-toggle aria-label="Mở menu tài khoản quản trị" aria-expanded="false"><img src="./assets/icon_setting.png" alt="" /></button>
+        <div class="admin-account-settings-menu" data-admin-settings-menu hidden>
+          <a href="admin-admins.html"><span>Tài khoản Admin</span></a>
+          <a href="admin-employees.html"><span>Quản lý nhân viên</span></a>
+          <button type="button" data-admin-logout><img src="./assets/icon_dang_xuat.png" alt="" /><span>Đăng xuất</span></button>
+        </div>`}
       </div>
-      <button class="admin-signout" type="button" data-admin-logout><svg class="admin-signout-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M16 16l4-4-4-4M20 12H9" /></svg><span>Đăng xuất</span></button>
-      <a class="admin-store-link" href="index.html">← Mở cửa hàng</a>
+      ${isEmployeePortal ? `<button class="admin-signout" type="button" data-admin-logout><svg class="admin-signout-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M16 16l4-4-4-4M20 12H9" /></svg><span>Đăng xuất</span></button>
+      <a class="admin-store-link" href="index.html">← Mở cửa hàng</a>` : ""}
     </div>`;
 
   const pageTitles = {
@@ -107,10 +111,10 @@ export function mountAdminShell(user, activePage, portal = "admin") {
     <div class="admin-topbar-title"><strong>${pageTitle}</strong><span>Quản lý cửa hàng Ánh Nguyệt</span></div>
     <div class="admin-topbar-actions">
       <div class="admin-topbar-account" aria-label="Tài khoản ${escapeHTML(fullName)}">
-        <span class="admin-topbar-account-avatar" aria-hidden="true">${escapeHTML(getInitials(fullName))}</span>
+        ${avatarUrl ? `<img class="admin-topbar-account-avatar" src="${escapeHTML(avatarUrl)}" alt="Ảnh đại diện ${escapeHTML(fullName)}" />` : `<span class="admin-topbar-account-avatar" aria-hidden="true">${escapeHTML(getInitials(fullName))}</span>`}
         <span class="admin-topbar-account-info"><strong>${escapeHTML(fullName)}</strong><small>${isEmployeePortal ? "Nhân viên" : "Quản trị viên"} · ${escapeHTML(user.email || "")}</small></span>
       </div>
-      <button class="admin-theme-toggle" type="button" data-admin-theme-toggle aria-label="Chuyển giao diện sáng/tối">${document.documentElement.dataset.theme === "dark" ? "☀" : "☾"}<span>${document.documentElement.dataset.theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}</span></button>
+      <button class="admin-theme-toggle" type="button" data-admin-theme-toggle aria-label="Chuyển giao diện sáng/tối"><img src="${document.documentElement.dataset.theme === "dark" ? "./assets/icon_che_do_sang.png" : "./assets/icon_che_do_toi.png"}" alt="" /><span>${document.documentElement.dataset.theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}</span></button>
       <a class="admin-open-store" href="index.html">Mở cửa hàng</a>
     </div>`;
 
@@ -135,13 +139,28 @@ export function mountAdminShell(user, activePage, portal = "admin") {
       }
       const button = topbar.querySelector("[data-admin-theme-toggle]");
       if (button) {
-        button.innerHTML = `${nextTheme === "dark" ? "☀" : "☾"}<span>Giao diện ${nextTheme === "dark" ? "sáng" : "tối"}</span>`;
+        button.innerHTML = `<img src="${nextTheme === "dark" ? "./assets/icon_che_do_sang.png" : "./assets/icon_che_do_toi.png"}" alt="" /><span>Giao diện ${nextTheme === "dark" ? "sáng" : "tối"}</span>`;
         button.setAttribute("aria-label", `Chuyển sang giao diện ${nextTheme === "dark" ? "sáng" : "tối"}`);
       }
       return;
     }
+    const settingsToggle = event.target.closest("[data-admin-settings-toggle]");
+    if (settingsToggle) {
+      const menu = sidebar.querySelector("[data-admin-settings-menu]");
+      const open = menu.hidden;
+      menu.hidden = !open;
+      settingsToggle.setAttribute("aria-expanded", String(open));
+      return;
+    }
+    if (
+      !event.target.closest("[data-admin-settings-menu]") &&
+      !event.target.closest("[data-admin-settings-toggle]")
+    ) {
+      sidebar.querySelector("[data-admin-settings-menu]")?.setAttribute("hidden", "");
+      sidebar.querySelector("[data-admin-settings-toggle]")?.setAttribute("aria-expanded", "false");
+    }
     if (event.target.closest("[data-admin-logout]")) {
-      localStorage.removeItem(AUTH_KEY);
+      sessionStorage.removeItem(AUTH_KEY);
       window.dispatchEvent(
         new CustomEvent("anh-nguyet-xac-thuc-cap-nhat", {
           detail: { user: null },

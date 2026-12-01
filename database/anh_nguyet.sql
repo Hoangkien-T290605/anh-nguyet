@@ -1,5 +1,7 @@
 USE anh_nguyet;
 
+-- CẢNH BÁO: File dữ liệu gốc này xóa toàn bộ bảng products.
+-- Chỉ chạy trong database thử nghiệm đã được chủ sở hữu dữ liệu chấp thuận.
 START TRANSACTION;
 
 DELETE FROM products;

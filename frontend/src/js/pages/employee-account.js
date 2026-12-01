@@ -2,7 +2,7 @@
 import { apiRequest, getAvatarUrl } from "../services/api.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
-function readSession() { try { return JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch { return null; } }
+function readSession() { try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null"); } catch { return null; } }
 
 export async function mountEmployeeAccount() {
   const session = readSession();
@@ -28,7 +28,7 @@ export async function mountEmployeeAccount() {
     try {
       const result = await apiRequest("/auth/me", { method: "PUT", headers, body: JSON.stringify({ full_name: profile.elements.full_name.value.trim(), phone: profile.elements.phone.value.trim() || null }) });
       info.textContent = result.message || "Đã cập nhật hồ sơ."; info.classList.remove("is-error");
-      const current = readSession(); if (current?.token === session.token) localStorage.setItem(AUTH_KEY, JSON.stringify({ ...current, user: result.user }));
+      const current = readSession(); if (current?.token === session.token) sessionStorage.setItem(AUTH_KEY, JSON.stringify({ ...current, user: result.user }));
       const name = document.querySelector(".admin-sidebar-account-info strong"); if (name) name.textContent = result.user.full_name || "Nhân viên";
     } catch (error) { info.textContent = error.message || "Không thể cập nhật hồ sơ."; info.classList.add("is-error"); }
   });
@@ -45,7 +45,7 @@ export async function mountEmployeeAccount() {
     event.preventDefault(); if (!verifyForm.reportValidity()) return;
     try {
       const result = await apiRequest("/auth/change-password/verify-otp", { method: "POST", headers, body: JSON.stringify({ otp: verifyForm.elements.otp.value.trim() }) });
-      passwordMessage.textContent = result.message || "Đã đổi mật khẩu. Hãy đăng nhập lại."; passwordMessage.classList.remove("is-error"); localStorage.removeItem(AUTH_KEY); window.location.replace("employee-login.html?session=expired");
+      passwordMessage.textContent = result.message || "Đã đổi mật khẩu. Hãy đăng nhập lại."; passwordMessage.classList.remove("is-error"); sessionStorage.removeItem(AUTH_KEY); window.location.replace("employee-login.html?session=expired");
     } catch (error) { passwordMessage.textContent = error.message || "Không thể xác nhận mã."; passwordMessage.classList.add("is-error"); }
   });
 }

@@ -1,10 +1,18 @@
 // Dịch vụ gọi API dùng chung: chuẩn hóa origin, bearer token và các lỗi phản hồi.
+import { clearAuthSession } from "./auth-session.js";
+
+const currentLocation = globalThis.location;
+const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const defaultApiOrigin = currentLocation
+  ? localHosts.has(currentLocation.hostname)
+    ? `${currentLocation.protocol}//${currentLocation.hostname}:5000`
+    : currentLocation.origin
+  : "http://localhost:5000";
 const API_ORIGIN = (
-  globalThis.ANH_NGUYET_CONFIG?.apiBaseUrl || "http://localhost:5000"
+  globalThis.ANH_NGUYET_CONFIG?.apiBaseUrl || defaultApiOrigin
 ).replace(/\/+$/, "");
 
 export const API_BASE_URL = `${API_ORIGIN}/api`;
-const AUTH_STORAGE_KEY = "anh-nguyet-auth";
 
 // Chỉ xóa đúng phiên gửi request nếu Backend xác nhận token đó không còn hợp lệ.
 function clearExpiredSession(options) {
@@ -13,16 +21,11 @@ function clearExpiredSession(options) {
   if (!token) return;
 
   try {
-    const session = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null");
+    const session = JSON.parse(sessionStorage.getItem("anh-nguyet-auth") || "null");
     if (session?.token !== token) return;
-    localStorage.removeItem(AUTH_STORAGE_KEY);
-    window.dispatchEvent(
-      new CustomEvent("anh-nguyet-xac-thuc-cap-nhat", {
-        detail: { user: null },
-      }),
-    );
+    clearAuthSession();
   } catch {
-    // Trình duyệt có thể chặn localStorage; lỗi API vẫn được trả về cho trang gọi.
+    // Trình duyệt có thể chặn sessionStorage; lỗi API vẫn được trả về cho trang gọi.
   }
 }
 

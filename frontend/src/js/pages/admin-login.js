@@ -65,7 +65,7 @@ export function mountAdminLogin(expectedRole = "admin") {
         return;
       }
 
-      localStorage.setItem(
+      sessionStorage.setItem(
         AUTH_KEY,
         JSON.stringify({ token: login.token, user: verified.user }),
       );

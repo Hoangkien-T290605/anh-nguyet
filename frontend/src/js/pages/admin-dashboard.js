@@ -15,7 +15,7 @@ const STATUS_COLORS = ["#9a74c4", "#7041a6", "#8b63b3", "#5386b6", "#43865a", "#
 
 function readSession() {
   try {
-    const session = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    const session = JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
     return session?.token ? session : null;
   } catch {
     return null;

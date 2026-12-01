@@ -14,7 +14,7 @@ function redirectToPortalLogin(expired = false) {
 
 function readSession() {
   try {
-    return JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
   } catch {
     return null;
   }
@@ -105,6 +105,7 @@ export async function mountAdminReviews() {
   const pending = new Set();
 
   function setProductsExpanded(expanded) {
+    if (!productsBody || !productsWrap || !productsToggle || !productsToggleIcon || !productsToggleText) return;
     productsExpanded = expanded;
     productsBody.hidden = !expanded;
     productsWrap.hidden = !expanded;
@@ -162,7 +163,7 @@ export async function mountAdminReviews() {
       const id = String(review.id);
       const visible = isVisible(review);
       return `<article class="admin-review-card">
-        <div class="admin-review-heading"><div><strong>${escapeHTML(review.product_name || "Sản phẩm")}</strong><span>Khách: ${escapeHTML(review.customer_name || "Khách hàng")}</span></div><span class="admin-review-status ${visible ? "is-visible" : "is-hidden"}">${visible ? "Đang hiển thị" : "Đã ẩn"}</span></div>
+        <div class="admin-review-heading"><div><strong>${escapeHTML(review.product_name || "Sản phẩm")}</strong><span>Khách: ${escapeHTML(review.customer_name || "Khách hàng")} ${review.is_sample ? '<span class="admin-review-sample-badge">Đánh giá mẫu</span>' : ""}</span></div><span class="admin-review-status ${visible ? "is-visible" : "is-hidden"}">${visible ? "Đang hiển thị" : "Đã ẩn"}</span></div>
         <div class="admin-review-rating" aria-label="${Number(review.rating) || 0} trên 5 sao">${"★".repeat(Math.max(0, Math.min(5, Number(review.rating) || 0)))}<span>${Number(review.rating) || 0}/5</span></div>
         <p class="admin-review-comment">${escapeHTML(review.comment || "(Không có nhận xét)")}</p>
         ${renderImageStrip(review)}
@@ -175,6 +176,7 @@ export async function mountAdminReviews() {
   }
 
   async function loadSummary() {
+    if (!Object.values(summaryFields).every(Boolean)) return;
     try {
       const result = await apiRequest("/admin/reviews/summary", {
         headers: { Authorization: `Bearer ${session.token}` },
@@ -197,6 +199,7 @@ export async function mountAdminReviews() {
   }
 
   async function loadProductStatistics() {
+    if (!productFilter || !productsMessage || !productsWrap || !productsCount || !productsRows) return;
     productsMessage.hidden = false;
     productsMessage.classList.remove("is-error");
     productsWrap.hidden = true;
@@ -256,7 +259,8 @@ export async function mountAdminReviews() {
       detail.innerHTML = `<div class="admin-review-detail-meta">
         <div><span>Mã đánh giá</span><strong>#${escapeHTML(review.id)}</strong></div>
         <div><span>Sản phẩm</span><strong>${escapeHTML(review.product_name || "Sản phẩm")}</strong></div>
-        <div><span>Khách hàng</span><strong>${escapeHTML(review.customer_name || "Khách hàng")}</strong><small>${review.customer_id == null ? "Khách vãng lai" : "Tài khoản khách hàng"}</small></div>
+        <div><span>Khách hàng</span><strong>${escapeHTML(review.customer_name || "Khách hàng")} ${review.is_sample ? '<span class="admin-review-sample-badge">Đánh giá mẫu</span>' : ""}</strong><small>${review.customer_id == null ? "Khách vãng lai" : "Tài khoản khách hàng"}</small></div>
+        ${review.order_id == null ? "" : `<div><span>Đơn hàng liên kết</span><strong>#${escapeHTML(review.order_id)}</strong></div>`}
         <div><span>Email khách hàng</span><strong>${escapeHTML(review.customer_email || "—")}</strong></div>
         <div><span>Số điện thoại</span><strong>${escapeHTML(review.customer_phone || "—")}</strong></div>
         <div><span>Đánh giá</span><strong class="admin-review-rating">${"★".repeat(Math.max(0, Math.min(5, Number(review.rating) || 0)))} <span>${Number(review.rating) || 0}/5 sao</span></strong></div>
@@ -283,13 +287,13 @@ export async function mountAdminReviews() {
     const query = new URLSearchParams({
       page: String(currentPage),
       limit: String(PAGE_SIZE),
-      status: visibilityFilter.value,
+      status: visibilityFilter?.value || "all",
     });
-    if (search.value.trim()) query.set("q", search.value.trim());
-    if (productFilter.value !== "all") query.set("product_id", productFilter.value);
-    if (ratingFilter.value !== "all") query.set("rating", ratingFilter.value);
-    if (fromDate.value) query.set("from", fromDate.value);
-    if (toDate.value) query.set("to", toDate.value);
+    if (search?.value.trim()) query.set("q", search.value.trim());
+    if (productFilter && productFilter.value !== "all") query.set("product_id", productFilter.value);
+    if (ratingFilter && ratingFilter.value !== "all") query.set("rating", ratingFilter.value);
+    if (fromDate?.value) query.set("from", fromDate.value);
+    if (toDate?.value) query.set("to", toDate.value);
     const targetReviewId = deepLinkReviewId;
     if (targetReviewId && /^\d+$/.test(targetReviewId)) query.set("review_id", targetReviewId);
     try {
@@ -374,13 +378,13 @@ export async function mountAdminReviews() {
     void loadReviews();
   }
 
-  search.addEventListener("input", () => {
+  search?.addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(reloadFromFirstPage, 300);
   });
-  for (const filter of [productFilter, ratingFilter, visibilityFilter, fromDate, toDate]) {
+  for (const filter of [productFilter, ratingFilter, visibilityFilter, fromDate, toDate].filter(Boolean)) {
     filter.addEventListener("change", () => {
-      if (fromDate.value && toDate.value && fromDate.value > toDate.value) {
+      if (fromDate?.value && toDate?.value && fromDate.value > toDate.value) {
         notice = "Ngày bắt đầu không thể sau ngày kết thúc.";
         noticeError = true;
         showFeedback();
@@ -389,7 +393,7 @@ export async function mountAdminReviews() {
       reloadFromFirstPage();
     });
   }
-  productsToggle.addEventListener("click", () => {
+  productsToggle?.addEventListener("click", () => {
     setProductsExpanded(!productsExpanded);
   });
   pagination.addEventListener("click", (event) => {
@@ -398,7 +402,7 @@ export async function mountAdminReviews() {
     currentPage += Number(button.dataset.reviewPage);
     void loadReviews();
   });
-  productsRows.addEventListener("click", (event) => {
+  productsRows?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-filter-product]");
     if (!button) return;
     productFilter.value = button.dataset.filterProduct;
