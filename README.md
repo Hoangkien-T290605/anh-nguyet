@@ -1,20 +1,16 @@
 # Ánh Nguyệt
 
-Website thương mại điện tử dùng HTML/CSS/JavaScript ES Modules, Node.js + Express và MySQL 8.4. Hướng dẫn chuẩn bị máy Windows khác nằm trong [HANDOFF.md](HANDOFF.md).
+Website thương mại điện tử dùng HTML/CSS/JavaScript ES Modules, Node.js + Express và MySQL 8.4. Bản nộp hỗ trợ demo mua hàng COD theo phân loại sản phẩm.
 
-## Khởi chạy
+## Chạy trên Windows
 
-1. Chuẩn bị Node.js LTS, MySQL và cấu hình cục bộ theo `server/.env.example` và `HANDOFF.md`.
-2. Mở thư mục gốc dự án trong VS Code.
-3. Chấp thuận Workspace Trust và Automatic Tasks nếu VS Code hỏi. Task trong workspace tự chạy `npm run dev` tại `server`, với `DB_NAME=anh_nguyet` và `PORT=5000`.
-4. Mở `frontend/index.html` trong editor rồi bấm **Go Live** gốc của Live Server.
+1. Cài Node.js LTS (tối thiểu Node 20), MySQL 8.4, VS Code và Live Server của Ritwick Dey (`ritwickdey.LiveServer`).
+2. Từ thư mục gốc chạy `npm.cmd --prefix server ci`. Frontend dùng các tệp tĩnh đã có sẵn.
+3. Sao chép `server/.env.example` thành `server/.env`, điền kết nối MySQL và JWT secret riêng. Xem [hướng dẫn bàn giao](HANDOFF.md) để cấu hình môi trường demo.
+4. Tạo schema mới trên máy nhận theo [hướng dẫn MySQL](database/README.md), sau đó chuẩn bị tài khoản, sản phẩm, phí giao hàng và ảnh sản phẩm đã duyệt theo [hướng dẫn bàn giao](HANDOFF.md).
+5. Mở thư mục gốc bằng VS Code và chấp thuận Workspace Trust, Automatic Tasks nếu được hỏi. Chờ Terminal báo `BACKEND_READY database=anh_nguyet port=5000 products=...`.
+6. Mở `frontend/index.html` trong editor rồi bấm **Go Live** của Live Server. Cửa hàng mặc định ở `http://127.0.0.1:5500/index.html`.
 
-Backend chỉ sẵn sàng khi health xác nhận database `anh_nguyet` và `/api/products` trả danh sách. Nếu cổng 5000 đã bị tiến trình khác chiếm, Backend báo lỗi; task không dừng tiến trình đó. Live Server phục vụ thư mục `frontend` ở cổng 5500.
+Task tự chạy Backend trên cổng 5000. Live Server phục vụ thư mục `frontend` trên cổng 5500. Nếu Live Server chọn cổng khác, dùng địa chỉ nó thông báo. Trang quản trị và nhân viên lần lượt ở `admin-login.html` và `employee-login.html` trên cùng origin.
 
-URL mặc định:
-
-- Cửa hàng: `http://127.0.0.1:5500/index.html`
-- Đăng nhập Admin: `http://127.0.0.1:5500/admin-login.html`
-
-Live Server gốc mở file HTML đang active. Hãy active `frontend/index.html` trước khi bấm Go Live để mở cửa hàng. Nếu cổng 5500 bận, dùng cổng Live Server thông báo.
-
+Chạy kiểm thử có sẵn từ thư mục gốc bằng `npm.cmd --prefix server test`.

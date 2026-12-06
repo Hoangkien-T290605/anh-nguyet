@@ -1,44 +1,41 @@
 # Hướng dẫn bàn giao Ánh Nguyệt trên Windows
 
-## Thành phần máy nhận cần có
+## Cài đặt trên máy nhận
 
-- Windows 10/11.
-- Node.js LTS (Node 20 trở lên) và npm trong `PATH`.
-- MySQL Server 8.4 và database cục bộ `anh_nguyet` đã được chuẩn bị.
-- VS Code.
-- Cài và bật Live Server chính thức của Ritwick Dey.
-- Khi mở workspace lần đầu, chấp thuận Workspace Trust và Automatic Tasks nếu VS Code hỏi.
+1. Cài Node.js LTS (tối thiểu Node 20) và npm trong PATH, MySQL Server 8.4, VS Code và extension Live Server của Ritwick Dey (`ritwickdey.LiveServer`).
+2. Giải nén ZIP, mở PowerShell ở thư mục có `README.md`, chạy:
 
-## Cấu hình cục bộ
+   ```powershell
+   npm.cmd --prefix server ci
+   Copy-Item server/.env.example server/.env
+   ```
 
-1. Sao chép `server/.env.example` thành `server/.env`.
-2. Điền thông tin kết nối MySQL và JWT secret mới cho máy nhận. Nếu dùng OTP email, điền cấu hình Gmail App Password.
-3. Chuẩn bị schema và dữ liệu database qua quy trình chuyển giao được chủ sở hữu phê duyệt. **Gói mã nguồn không chứa backup database hoặc dữ liệu khách hàng.** Không tự chạy migration trong lần khởi chạy.
-4. Đưa ảnh sản phẩm cũ cần thiết vào `frontend/images/products/` với tên khớp `products.image`. Ảnh upload mới được lưu ở `server/uploads/products/`; thư mục `server/uploads/` cần được sao lưu và bàn giao cùng database.
-5. Mở thư mục gốc bằng VS Code. Workspace task tự chạy Backend trong Terminal; chờ dòng `BACKEND_READY database=anh_nguyet port=5000 products=...`.
-6. Mở `frontend/index.html` làm editor đang active rồi bấm **Go Live** gốc của Live Server.
+3. Điền `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` và `JWT_SECRET` trong `server/.env`. Task cố định `DB_NAME=anh_nguyet` và `PORT=5000`. Giữ `.env` trên máy nhận. Cấu hình SMTP nếu demo tính năng email/OTP. Luồng gửi email mời còn cần `FRONTEND_BASE_URL` hợp lệ theo [hướng dẫn backend](server/README.md).
+4. Tạo cơ sở dữ liệu trống và chạy DDL theo [hướng dẫn MySQL](database/README.md). Dùng tài khoản MySQL của ứng dụng có quyền đọc/ghi nghiệp vụ trên `anh_nguyet`. Dùng tài khoản quản trị MySQL riêng để chuẩn bị DDL.
 
-## Khởi chạy Backend và Live Server
+## Chuẩn bị dữ liệu demo trên máy nhận
 
-- Task workspace chạy `npm.cmd run dev` trong `server` với `DB_NAME=anh_nguyet`, `PORT=5000`; các biến kết nối khác vẫn lấy từ `.env` hiện có.
-- Backend chỉ in thông báo sẵn sàng khi `/api/health` xác nhận đúng database và `/api/products` trả JSON danh sách sản phẩm.
-- Task giới hạn một phiên. Nếu cổng 5000 do tiến trình bên ngoài sử dụng, Backend báo lỗi và không dừng tiến trình đó.
-- Live Server gốc dùng root `/frontend`, cổng 5500; nó chỉ phục vụ Frontend.
-- Mở workspace không chạy migration hoặc truy vấn ghi dữ liệu.
+Schema cài mới tạo các bảng trống. Dùng thông tin giả lập cho tài khoản và đơn hàng. Chuẩn bị dữ liệu theo thứ tự sau.
 
-## URL mặc định
+1. Người quản trị máy nhận khởi tạo một Admin và hai Customer mới trong bảng `users`. Điền `full_name`, `email`, `password` và `role`; cột `password` cần hash bcrypt (cost 12 như backend), còn `is_active` và `must_change_password` dùng giá trị mặc định. Cấp quyền Employee cho một Customer qua **Quản lý nhân viên** sau khi đăng nhập Admin. Giữ Customer còn lại để thử mua hàng có tài khoản.
+2. Trong Admin, tạo một khu vực vận chuyển đang hoạt động với mức phí đã duyệt, có thể thêm nhiều khu vực để so sánh. Mở `GET /api/checkout/config` và kiểm tra `payment_methods` có `cod` cùng ít nhất một khu vực có phí.
+3. Tạo danh mục và sản phẩm có ít nhất hai phân loại với giá, tồn kho khác nhau, thêm một phân loại tồn bằng 0 để kiểm tra hết hàng. Nếu có ảnh đã được chủ sở hữu duyệt, tải lên qua quản trị sản phẩm. Với ảnh cũ được tham chiếu bằng tên tệp, chép đúng tên vào `frontend/images/products/`. Với URL `/uploads/products/…`, giữ tên và vị trí tương ứng dưới `server/uploads/products/`. ZIP kèm tài nguyên giao diện đã có trong source. Ảnh sản phẩm trên máy hiện tại cần được chủ sở hữu duyệt riêng trước khi chuyển giao.
+4. Tạo một voucher còn hạn và một voucher hết hạn hoặc chọn voucher đã hết hạn trong bộ dữ liệu demo được duyệt. Kiểm tra các điều kiện sử dụng như giá trị đơn tối thiểu và giới hạn theo khách.
 
-- Website khách hàng: `http://127.0.0.1:5500/index.html`
-- Đăng nhập Admin: `http://127.0.0.1:5500/admin-login.html`
+## Mở dự án
 
-Go Live gốc mở file đang active; mở `frontend/index.html` trước để vào trang cửa hàng. Nếu Live Server chọn cổng khác 5500, dùng cổng nó thông báo.
+Mở **thư mục gốc** bằng VS Code, chấp thuận Workspace Trust và Automatic Tasks nếu được hỏi. Task chạy `npm.cmd run dev` trong `server`. Chờ `BACKEND_READY database=anh_nguyet port=5000 products=...`; task kiểm tra health và danh sách sản phẩm. Nếu cổng 5000 đang bận, task chỉ dùng lại backend khi xác minh đúng dịch vụ và database. Task khởi động chỉ kiểm tra cấu trúc và tình trạng sẵn sàng.
 
-## Dữ liệu không đưa vào gói mã nguồn
+Mở `frontend/index.html` trong editor rồi bấm **Go Live** của Live Server. Trang khách mặc định ở `http://127.0.0.1:5500/index.html`. Nếu cổng 5500 bận, dùng cổng Live Server thông báo. Mở `admin-login.html` cho Admin, `employee-login.html` cho Employee và `order-lookup.html` để tra cứu đơn khách.
 
-Không phân phối `server/.env`, SQL dump/backup, `server/uploads/` (avatar/ảnh sản phẩm/ảnh đánh giá), log hoặc dữ liệu cá nhân qua kho mã nguồn công khai. Các bản SQL hiện có cần được rà soát và chủ sở hữu phê duyệt riêng trước khi bàn giao; một số bản không phản ánh schema hiện tại. Tệp `.env.example` chỉ chứa giá trị mẫu, không phải cấu hình kết nối dùng được.
+## Kịch bản bảo vệ
 
-Ảnh đại diện, sản phẩm và đánh giá mới được lưu dưới `server/uploads/{avatars,products,reviews}/` và phục vụ qua `/uploads/...`. URL ảnh cũ bên ngoài và ảnh sản phẩm cũ vẫn được giữ nguyên; cần lập bảng đối chiếu, sao lưu file và kiểm tra tham chiếu trước khi chuyển ảnh cũ vào kho nội bộ.
+| Bước | Kết quả cần đối chiếu |
+| --- | --- |
+| Chọn phân loại và thêm giỏ | Chọn hai phân loại cùng sản phẩm. Giỏ có hai dòng riêng, đúng giá và số lượng. Chọn phân loại tồn 0 để kiểm tra chặn mua. |
+| Đặt COD có tài khoản và không đăng nhập | Dùng hai phiên riêng. So sánh phí theo khu vực, tổng tiền và mã đơn. Bấm đặt hai lần và đối chiếu duy nhất một đơn cùng một lần trừ tồn. |
+| Tra cứu đơn | Customer xem đơn của mình trong tài khoản. Khách tra cứu bằng mã đơn và số điện thoại đã nhập. |
+| Kiểm tra quyền | Employee và Admin có thể cập nhật theo cùng thứ tự trạng thái: xác nhận → chuẩn bị → giao → hoàn thành. Đối chiếu Employee truy cập đơn hàng và Admin truy cập Dashboard, cấu hình phí và quản lý nhân viên. |
+| Tồn kho, voucher và doanh thu | Đối chiếu tồn từng Variant sau khi đặt. Thử voucher hết hạn. Hoàn tất một đơn và đối chiếu dashboard Admin. Hủy một đơn khác, kiểm tra hoàn đúng tồn Variant và giải phóng lượt voucher đang giữ. |
 
-## Snapshot bàn giao cục bộ N48
-
-Các bản backup cũ được lưu trong `database/backups/archive/`, bao gồm dump `anh_nguyet_20261110T1838_N48.sql`, archive ảnh `anh_nguyet_uploads_20261110T1838_N48.zip` và manifest cùng tên. Dump được kiểm tra có DDL và INSERT; archive có 2 avatar, chưa có ảnh upload sản phẩm hoặc ảnh đánh giá. Các tệp này chứa dữ liệu riêng tư; chỉ chuyển qua kênh bảo mật, không commit/push hoặc đưa lên kho công khai. Việc phục hồi phải nhắm vào database cô lập mới đã được xác nhận; Go Live không tự phục hồi.
+Thực hiện các bước ghi dữ liệu trên máy demo của người nhận. Gói nộp chứa source, DDL và migration lịch sử. Giữ `.env`, dump/backup, tệp định danh máy chủ của runner, avatar, ảnh đánh giá và ảnh upload chưa được duyệt trong kho lưu riêng. Tệp định danh runner cần lấy từ người quản trị khi có công việc nâng cấp môi trường đang vận hành.
