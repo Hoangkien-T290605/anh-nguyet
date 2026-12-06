@@ -1,77 +1,126 @@
-// Trang cấu hình vận chuyển: khu vực giao hàng và phí vận chuyển.
+// Trang cấu hình vận chuyển: bảng khu vực và biểu mẫu thêm/sửa dùng chung.
 import { apiRequest } from "../services/api.js";
-import { escapeHTML, formatPrice } from "../components/product-card.js";
+import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
+const REGIONS_PATH = "/admin/shipping/regions";
+const feeFormatter = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
 
 function readToken() {
-  try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null")?.token || ""; }
-  catch { return ""; }
+  try {
+    return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null")?.token || "";
+  } catch {
+    return "";
+  }
 }
 
 export async function mountAdminShipping() {
   const message = document.querySelector("[data-shipping-message]");
+  const table = document.querySelector("[data-shipping-table]");
   const rows = document.querySelector("[data-shipping-regions]");
-  const form = document.querySelector("[data-shipping-create]");
+  const add = document.querySelector("[data-shipping-add]");
+  const dialog = document.querySelector("[data-shipping-dialog]");
+  const title = dialog.querySelector("[data-shipping-dialog-title]");
+  const form = dialog.querySelector("[data-shipping-form]");
+  const formError = form.querySelector("[data-shipping-form-error]");
+  const submit = form.querySelector("[data-shipping-save]");
   const headers = { Authorization: `Bearer ${readToken()}` };
+  let regions = [];
+  let regionId = null;
   let saving = false;
 
-  function show(text, error = false) {
+  function showMessage(text, error = false) {
     message.textContent = text;
     message.classList.toggle("is-error", error);
     message.setAttribute("role", error ? "alert" : "status");
+    message.hidden = !text;
   }
 
-  function render(regions) {
-    rows.innerHTML = regions.map((region) => `<article class="admin-shipping-region" data-shipping-id="${escapeHTML(region.id)}">
-      <form data-shipping-update>
-        <div class="admin-shipping-region-heading"><strong>${escapeHTML(region.region_name)}</strong><span class="admin-voucher-status is-${region.is_active ? "active" : "inactive"}">${region.is_active ? "Đang hoạt động" : "Chưa kích hoạt"}</span></div>
-        <label>Mã khu vực<input name="region_code" value="${escapeHTML(region.region_code)}" maxlength="32" pattern="[A-Z0-9][A-Z0-9_-]{2,31}" required /></label>
-        <label>Tên khu vực<input name="region_name" value="${escapeHTML(region.region_name)}" maxlength="100" required /></label>
-        <label>Phí vận chuyển (đồng)<input name="fee" type="number" min="0" max="9999999999.99" step="0.01" value="${region.fee == null ? "" : escapeHTML(region.fee)}" placeholder="Chưa cấu hình" /></label>
-        <label class="admin-shipping-active"><input name="is_active" type="checkbox" ${region.is_active ? "checked" : ""} /> Kích hoạt khu vực</label>
-        <button class="admin-primary-button" type="submit" data-shipping-update-button ${saving ? "disabled" : ""}>Lưu khu vực</button>
-      </form>
-      <small>Mã: ${escapeHTML(region.region_code)} · Cập nhật: ${escapeHTML(region.updated_at || "—")}</small>
-    </article>`).join("");
+  function showFormError(text = "") {
+    formError.textContent = text;
+    formError.hidden = !text;
   }
 
-  async function load() {
-    show("Đang tải cấu hình khu vực...");
-    try {
-      const result = await apiRequest("/admin/shipping/regions", { headers });
-      if (!Array.isArray(result.data)) throw new Error("Backend trả danh sách khu vực không hợp lệ.");
-      form.hidden = false;
-      render(result.data);
-      show(result.data.length ? "Phí NULL chưa được cấu hình và không thể kích hoạt. Checkout chỉ nhận khu vực đã có giá." : "Chưa có khu vực vận chuyển.");
-    } catch (error) {
-      rows.replaceChildren();
-      show(error.status === 503 ? "Cần áp dụng migration khu vực vận chuyển trước khi quản lý phí." : error.message || "Không thể tải khu vực vận chuyển.", true);
-      if (error.status === 401) window.location.replace("admin-login.html?session=expired&returnTo=admin-shipping.html");
+  function redirectIfExpired(error) {
+    if (error.status === 401) {
+      window.location.replace("admin-login.html?session=expired&returnTo=admin-shipping.html");
     }
   }
 
-  async function send(method, url, payload) {
-    if (saving) return;
-    saving = true;
-    form.querySelectorAll("button").forEach((button) => { button.disabled = true; });
-    rows.querySelectorAll("button").forEach((button) => { button.disabled = true; });
-    try {
-      const result = await apiRequest(url, { method, headers, body: JSON.stringify(payload) });
-      if (!result.success) throw new Error("Backend chưa xác nhận thay đổi.");
-      show(result.message || "Đã lưu cấu hình khu vực.");
-      form.reset();
-      saving = false;
-      await load();
-    } catch (error) {
-      show(error.message || "Không thể lưu cấu hình khu vực.", true);
-      if (error.status === 401) window.location.replace("admin-login.html?session=expired&returnTo=admin-shipping.html");
-    } finally { saving = false; }
+  function render() {
+    table.hidden = regions.length === 0;
+    rows.innerHTML = regions.map((region) => {
+      // Phí 0 là một mức phí hợp lệ, chỉ giá trị null mới là chưa cấu hình.
+      const fee = region.fee == null ? "Chưa cấu hình" : `${feeFormatter.format(region.fee)} ₫`;
+      const regionName = escapeHTML(region.region_name);
+      return `<tr>
+        <th scope="row">${regionName}</th>
+        <td><code>${escapeHTML(region.region_code)}</code></td>
+        <td>${fee}</td>
+        <td><span class="admin-voucher-status is-${region.is_active ? "active" : "inactive"}">${region.is_active ? "Đang hoạt động" : "Chưa kích hoạt"}</span></td>
+        <td><button class="admin-secondary-button" type="button" data-shipping-edit="${escapeHTML(region.id)}" aria-label="Sửa khu vực ${regionName}">Sửa</button></td>
+      </tr>`;
+    }).join("");
   }
+
+  async function load(successMessage = "") {
+    add.disabled = true;
+    showMessage("Đang tải cấu hình khu vực…");
+    try {
+      const result = await apiRequest(REGIONS_PATH, { headers });
+      if (!Array.isArray(result.data)) throw new Error("Không thể đọc danh sách khu vực.");
+      regions = result.data;
+      render();
+      add.hidden = false;
+      add.disabled = false;
+      showMessage(successMessage || (regions.length ? "" : "Chưa có khu vực giao hàng."));
+    } catch (error) {
+      regions = [];
+      render();
+      add.hidden = true;
+      const detail = error.status === 503
+        ? "Cấu hình khu vực vận chuyển chưa sẵn sàng."
+        : error.message || "Không thể tải khu vực vận chuyển.";
+      showMessage(successMessage ? `${successMessage} ${detail}` : detail, true);
+      redirectIfExpired(error);
+    }
+  }
+
+  function openEditor(region) {
+    if (saving) return;
+    regionId = region?.id ?? null;
+    form.reset();
+    showFormError();
+    title.textContent = region ? "Sửa khu vực" : "Thêm khu vực";
+    if (region) {
+      form.elements.region_name.value = region.region_name;
+      form.elements.region_code.value = region.region_code;
+      form.elements.fee.value = region.fee ?? "";
+      form.elements.is_active.checked = region.is_active;
+    }
+    dialog.showModal();
+  }
+
+  add.addEventListener("click", () => openEditor());
+  rows.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-shipping-edit]");
+    if (!button) return;
+    const region = regions.find((item) => String(item.id) === button.dataset.shippingEdit);
+    if (region) openEditor(region);
+  });
+
+  dialog.querySelectorAll("[data-shipping-close]").forEach((button) => {
+    button.addEventListener("click", () => dialog.close());
+  });
+  dialog.addEventListener("cancel", (event) => {
+    if (saving) event.preventDefault();
+  });
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (saving || !form.reportValidity()) return;
+    showFormError();
+
     const feeText = form.elements.fee.value.trim();
     const payload = {
       region_code: form.elements.region_code.value.trim(),
@@ -79,26 +128,54 @@ export async function mountAdminShipping() {
       fee: feeText === "" ? null : Number(feeText),
       is_active: form.elements.is_active.checked,
     };
-    if (payload.is_active && payload.fee === null) { show("Không thể kích hoạt khu vực khi chưa có phí.", true); return; }
-    if (!window.confirm(`Tạo khu vực ${payload.region_name} với trạng thái ${payload.is_active ? "đang hoạt động" : "chưa kích hoạt"}?`)) return;
-    await send("POST", "/admin/shipping/regions", payload);
-  });
+    if (!payload.region_name) {
+      showFormError("Vui lòng nhập tên khu vực.");
+      form.elements.region_name.focus();
+      return;
+    }
+    if (payload.is_active && payload.fee === null) {
+      showFormError("Nhập phí vận chuyển trước khi kích hoạt khu vực.");
+      form.elements.fee.focus();
+      return;
+    }
 
-  rows.addEventListener("submit", async (event) => {
-    const current = event.target.closest("[data-shipping-update]");
-    if (!current) return;
-    event.preventDefault();
-    if (saving || !current.reportValidity()) return;
-    const feeText = current.elements.fee.value.trim();
-    const payload = {
-      region_code: current.elements.region_code.value.trim(),
-      region_name: current.elements.region_name.value.trim(),
-      fee: feeText === "" ? null : Number(feeText),
-      is_active: current.elements.is_active.checked,
-    };
-    if (payload.is_active && payload.fee === null) { show("Không thể kích hoạt khu vực khi chưa có giá chính thức.", true); return; }
-    if (!window.confirm(`Lưu cấu hình khu vực ${payload.region_name}${payload.is_active ? " và bật áp dụng cho Checkout" : " và tạm ngừng áp dụng"}?`)) return;
-    await send("PUT", `/admin/shipping/regions/${encodeURIComponent(current.closest("[data-shipping-id]").dataset.shippingId)}`, payload);
+    const editingId = regionId;
+    const editing = editingId !== null;
+    const confirmation = editing
+      ? `Lưu cấu hình khu vực ${payload.region_name}${payload.is_active ? " và bật áp dụng cho đơn COD" : " và tạm ngừng áp dụng"}?`
+      : `Tạo khu vực ${payload.region_name} với trạng thái ${payload.is_active ? "đang hoạt động" : "chưa kích hoạt"}?`;
+    if (!window.confirm(confirmation)) return;
+
+    // Giữ dữ liệu biểu mẫu khi máy chủ từ chối và chặn gửi lặp trong lúc lưu.
+    saving = true;
+    for (const control of form.elements) control.disabled = true;
+    submit.textContent = "Đang lưu…";
+    form.setAttribute("aria-busy", "true");
+    try {
+      const path = editing ? `${REGIONS_PATH}/${encodeURIComponent(editingId)}` : REGIONS_PATH;
+      const result = await apiRequest(path, {
+        method: editing ? "PUT" : "POST",
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (!result.success) throw new Error("Máy chủ chưa xác nhận thay đổi.");
+      dialog.close();
+      await load(result.message || "Đã lưu cấu hình khu vực.");
+      if (document.activeElement === document.body) {
+        const button = Array.from(rows.querySelectorAll("[data-shipping-edit]"))
+          .find((item) => item.dataset.shippingEdit === String(editingId));
+        (button || add).focus({ preventScroll: true });
+      }
+    } catch (error) {
+      showFormError(error.message || "Không thể lưu cấu hình khu vực.");
+      redirectIfExpired(error);
+    } finally {
+      saving = false;
+      for (const control of form.elements) control.disabled = false;
+      submit.textContent = "Lưu khu vực";
+      form.removeAttribute("aria-busy");
+      if (dialog.open) submit.focus({ preventScroll: true });
+    }
   });
 
   await load();

@@ -36,6 +36,7 @@ const VOUCHER_MIGRATIONS = new Map([
   ["017", "017_dynamic_attributes.sql"],
   ["018", "018_variant_cart_orders_inventory.sql"],
   ["019", "019_variant_name_snapshot.sql"],
+  ["022", "022_staff_queue_checks.sql"],
 ]);
 const APPROVED_MIGRATION_CHECKSUMS = new Map([
   ["000", "b78daeece6620f8c398e8770eec6d7ad91a60e4d10a19a2c246ff37716cb2c23"],
@@ -58,6 +59,7 @@ const APPROVED_MIGRATION_CHECKSUMS = new Map([
   ["017", "8439bf87a42654461583ac92007a515b891a63e4007df39dcb11e8109b9647bb"],
   ["018", "3920ec35d8765b563571332d464f8c3760adb3b6055c600aab8cda834602a05a"],
   ["019", "cb7cd893a67c54dad5d523fba6f97c881e0ccc06d7035f877e71147bddc98f2e"],
+  ["022", "0c4d81ec2cb71f72e4a394f30f0933718e308bad66cd64852170121d65300144"],
 ]);
 const MIGRATION_DEPENDENCIES = new Map([
   ["004", []],
@@ -75,10 +77,11 @@ const MIGRATION_DEPENDENCIES = new Map([
   ["017", ["005", "016"]],
   ["018", ["017"]],
   ["019", ["018"]],
+  ["022", []],
 ]);
 const VARIANT_ONLY_MIGRATIONS = new Set(["016", "017", "018", "019"]);
 const DEFAULT_MIGRATIONS = [...VOUCHER_MIGRATIONS.keys()].filter(
-  (version) => version !== "015" && !VARIANT_ONLY_MIGRATIONS.has(version),
+  (version) => !["015", "022"].includes(version) && !VARIANT_ONLY_MIGRATIONS.has(version),
 );
 const BASELINE_KEY = "orders_000_contract_v1";
 const RECONCILE_APPROVALS = new Map([["005", "I_APPROVE_RECONCILE_005"]]);
@@ -497,8 +500,8 @@ async function ensureBaseline(connection, options = {}) {
 
 function approvedMigrationSource(version, filename, migrationDirectory = MIGRATIONS) {
   const rawSource = fs.readFileSync(path.join(migrationDirectory, filename), "utf8");
-  // Keep new Variant migration checksums stable across Windows and Unix line endings.
-  const source = VARIANT_MIGRATION_VERSIONS.has(version)
+  // Giữ checksum của nguồn đã chuẩn hóa ổn định giữa Windows và Unix.
+  const source = VARIANT_MIGRATION_VERSIONS.has(version) || version === "022"
     ? rawSource.replace(/\r\n?/g, "\n")
     : rawSource;
   const expected = APPROVED_MIGRATION_CHECKSUMS.get(version);
@@ -1529,7 +1532,28 @@ function assertVariantNameSnapshot019(meta) {
 
 const validators = new Map([["004", assertVoucher004], ["005", assertAdminCategoriesInventory005], ["006", assertVoucher006], ["007", assertVoucher007], ["008", assertGallery008], ["010", assertProductDetails010], ["011", assertOfficialVouchers011], ["012", assertShippingRegions012], ["013", assertOfficialVouchers013], ["014", assertEmployeeRoles014], ["015", assertProductVariants015], ["016", assertProductVariants015], ["017", assertDynamicAttributes017], ["018", assertVariantCommerce018], ["019", assertVariantNameSnapshot019]]);
 
+function assertStaffQueueChecks022(meta) {
+  const table = "staff_queue_checks";
+  assertTable(meta, table);
+  assertExactColumnNames(meta, table, ["check_kind", "target_id", "reviewer_id", "reviewer_name", "checked_at"], "022");
+  assertColumns(meta, [
+    [table, "check_kind", "enum('order','review')", "NO", null, ""],
+    [table, "target_id", "bigint unsigned", "NO", null, ""],
+    [table, "reviewer_id", "int", "NO", null, ""],
+    [table, "reviewer_name", "varchar(100)", "NO", null, ""],
+    [table, "checked_at", "datetime(6)", "NO"],
+  ], "022");
+  const checkedAt = columnMap(meta).get(`${table}.checked_at`);
+  if (String(checkedAt.COLUMN_DEFAULT).toLowerCase() !== "current_timestamp(6)" ||
+      /on update/i.test(checkedAt.EXTRA)) {
+    fail("022: mặc định checked_at không đúng.");
+  }
+  assertIndex(meta, table, "PRIMARY", ["check_kind", "target_id"], true);
+}
+validators.set("022", assertStaffQueueChecks022);
+
 function migrationHasAnyObject(meta, version) {
+  if (version === "022") return meta.tables.some((row) => row.TABLE_NAME === "staff_queue_checks");
   if (version === "015") return meta.tables.some((row) =>
     ["product_option_groups", "product_option_values", "product_variants", "product_variant_option_values"].includes(row.TABLE_NAME));
   if (version === "016") return false;

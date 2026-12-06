@@ -1,26 +1,7 @@
 // Trang tra cứu đơn khách bằng mã đơn hàng và số điện thoại người nhận.
 import { API_BASE_URL, getProductImageUrl } from "../services/api.js";
 import { escapeHTML, formatPrice } from "../components/product-card.js";
-
-const STATUS_LABELS = {
-  pending_confirmation: "Chờ xác nhận",
-  confirmed: "Đã xác nhận",
-  preparing: "Đang chuẩn bị",
-  shipping: "Đang giao",
-  completed: "Hoàn thành",
-  cancelled: "Đã hủy",
-};
-
-// Định dạng ngày đặt hàng cho phần kết quả tra cứu.
-function formatDate(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "—"
-    : new Intl.DateTimeFormat("vi-VN", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(date);
-}
+import { formatOrderDate, renderOrderProgress, renderOrderStatus } from "../components/order-progress.js";
 
 // Khởi tạo biểu mẫu tra cứu và hiển thị thông tin đơn hàng phù hợp.
 export function mountOrderLookup() {
@@ -39,8 +20,9 @@ export function mountOrderLookup() {
   function renderLookupResult() {
     const result = order
       ? `<section class="order-lookup-result">
-          <div class="account-order-card-heading"><div><span class="account-order-label">MÃ ĐƠN HÀNG</span><strong>#${escapeHTML(order.id)}</strong></div><span class="account-order-status account-order-status-${Object.hasOwn(STATUS_LABELS, order.status) ? order.status : "unknown"}">${escapeHTML(STATUS_LABELS[order.status] || "Đang cập nhật")}</span></div>
-          <div class="order-lookup-sub"><span>Ngày đặt</span><strong>${escapeHTML(formatDate(order.created_at))}</strong></div>
+          <div class="account-order-card-heading"><div><span class="account-order-label">MÃ ĐƠN HÀNG</span><strong>#${escapeHTML(order.id)}</strong></div>${renderOrderStatus(order.status)}</div>
+          ${renderOrderProgress(order)}
+          <div class="order-lookup-sub"><span>Ngày đặt</span><strong>${escapeHTML(formatOrderDate(order.created_at))}</strong></div>
           <h2>Sản phẩm</h2>
           ${
             (Array.isArray(order.items) ? order.items : [])

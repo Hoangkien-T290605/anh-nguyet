@@ -5,15 +5,16 @@ const { test } = require("node:test");
 const path = require("node:path");
 const runner = require("../scripts/apply-voucher-migrations-production");
 
-const variantMigrations = [
+const normalizedMigrations = [
   ["015", "015_product_variants.sql"],
   ["016", "016_backfill_legacy_product_variants.sql"],
   ["017", "017_dynamic_attributes.sql"],
   ["018", "018_variant_cart_orders_inventory.sql"],
   ["019", "019_variant_name_snapshot.sql"],
+  ["022", "022_staff_queue_checks.sql"],
 ];
 
-for (const [version, filename] of variantMigrations) {
+for (const [version, filename] of normalizedMigrations) {
   test(`migration ${version} source matches its approved checksum`, () => {
     assert.doesNotThrow(() => runner.approvedMigrationSource(version, filename));
     const source = runner.approvedMigrationSource(version, filename);

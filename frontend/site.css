@@ -1,3 +1,4 @@
+/* Giao diện cửa hàng, thành phần dùng chung và bố cục theo màn hình. */
 /*! tailwindcss v4.3.4 | MIT License | https://tailwindcss.com */
 @layer properties {
   @supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))) {
@@ -787,7 +788,7 @@ select {
   }
   .footer-brand,
   .footer-newsletter {
-    grid-cot: 1/-1
+    grid-column: 1/-1
   }
 }
 
@@ -799,7 +800,7 @@ select {
   }
   .footer-brand,
   .footer-newsletter {
-    grid-cot: auto
+    grid-column: auto
   }
 }
 
@@ -1046,7 +1047,7 @@ input:focus-visible {
 }
 
 .hero-image {
-  aspect-ratio: 1170/250;
+  aspect-ratio: 1170/300;
   object-fit: cover;
   object-position: center;
   width: 100%;
@@ -1072,8 +1073,8 @@ input:focus-visible {
   transition: background .2s,transform .2s;
   display: inline-flex;
   position: absolute;
-  bottom: 11%;
-  left: 9%;
+  top: 75%;
+  left: 13.6%;
   box-shadow: 0 5px 16px #462d5f33
 }
 
@@ -1328,15 +1329,15 @@ input:focus-visible {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  height: 42px;
-  min-height: 42px;
+  height: 2.8em;
+  min-height: 2.8em;
   overflow: hidden;
   text-overflow: ellipsis;
-  line-height: 21px;
+  line-height: 1.4;
 }
 
 .product-detail {
-  min-height: 28px;
+  min-height: 2.7em;
   color: var(--muted);
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1357,7 +1358,7 @@ input:focus-visible {
 
 .product-rating {
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-height: 22px;
   margin-bottom: 4px;
   display: flex
@@ -1372,6 +1373,7 @@ input:focus-visible {
 
 .product-rating small {
   color: var(--muted);
+  white-space: nowrap;
   font-size: 11px
 }
 
@@ -1463,11 +1465,11 @@ input:focus-visible {
   background: #241a32;
   border-top: 3px solid #7041a6;
   border-radius: 0;
-  grid-template-columns: 1.25fr .75fr 1.15fr 1.35fr 1.25fr;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, .75fr) minmax(0, 1.2fr) minmax(0, 1.35fr);
   align-items: start;
   gap: 30px;
   width: 100vw;
-  margin-top: 75px;
+  margin-top: 44px;
   margin-left: calc(50% - 50vw);
   padding: 45px max(36px,50% - 720px) 32px;
   display: grid
@@ -1811,18 +1813,18 @@ input:focus-visible {
     margin-top: 13px
   }
   .hero-image {
-    aspect-ratio: 1170/310;
-    object-fit: cover
+    aspect-ratio: 2086/754;
+    object-fit: contain
   }
   .hero-button {
     border-radius: 6px;
     gap: 6px;
-    min-width: 0;
-    min-height: 0;
-    padding: 8px 11px;
-    font-size: 9px;
-    bottom: 7%;
-    left: 6%
+    min-width: 148px;
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 13px;
+    position: static;
+    margin: 10px 0 12px 13.6%
   }
   .hero-button span {
     font-size: 13px
@@ -1917,9 +1919,9 @@ input:focus-visible {
   }
   .add-button {
     gap: 5px;
-    min-height: 36px;
+    min-height: 44px;
     padding: 7px 4px;
-    font-size: 10px
+    font-size: 11px
   }
   .site-footer {
     border-radius: 0;
@@ -1930,7 +1932,7 @@ input:focus-visible {
   }
   .footer-brand {
     text-align: center;
-    grid-cot: 1/-1;
+    grid-column: 1/-1;
     align-items: center
   }
   .footer-logo {
@@ -1977,9 +1979,6 @@ input:focus-visible {
   }
   .search-box {
     flex-basis: 42%
-  }
-  .hero-button {
-    padding: 6px 9px
   }
   .section-header h2 {
     font-size: 16px
@@ -3084,7 +3083,7 @@ button {
 
 .detail-variant-choice > span {
   flex: 0 0 70px;
-  color: #777080;
+  color: var(--muted);
   line-height: 36px
 }
 
@@ -3115,8 +3114,8 @@ button {
 
 .detail-variant-button.is-out-of-stock small {
   display: block;
-  color: #c44b58;
-  font-size: 11px
+  color: var(--danger);
+  font-size: 12px
 }
 
 .detail-stock {
@@ -7121,27 +7120,6 @@ html[data-theme=dark] .account-navigation button.account-menu-heading {
   }
 }
 
-.checkout-address-detail-card>input {
-  opacity: 0;
-  pointer-events: none;
-  position: absolute
-}
-
-.checkout-button-select-header {
-  border: 1px solid #b7a2cc;
-  border-radius: 50%;
-  flex: 0 0 17px;
-  place-items: center;
-  width: 17px;
-  height: 17px;
-  margin-top: 2px;
-  display: grid
-}
-
-.checkout-address-detail-card.is-da-chon .checkout-button-select-header {
-  border: 5px solid var(--primary)
-}
-
 .checkout-address-detail-content {
   gap: 7px;
   min-width: 0;
@@ -7413,7 +7391,7 @@ html[data-theme=dark] .account-navigation button.account-menu-heading {
 .checkout-shipping-note {
   color: var(--muted);
   margin: 12px 0;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.6
 }
 
@@ -8093,7 +8071,7 @@ html[data-theme="dark"] .account-order-detail-error {
   }
 
   .account-order-product-tong {
-    grid-cot: 2;
+    grid-column: 2;
   }
 
   .account-order-review-form {
@@ -8245,7 +8223,7 @@ html[data-theme="dark"] .account-order-detail-error {
 
 .order-lookup-primary,
 .admin-orders-primary {
-  width: min(1080px, 100vw - 48px);
+  width: min(100%, 1080px, 100vw - 48px);
   margin: 0 auto;
   padding: 30px 0 75px;
 }
@@ -8416,7 +8394,7 @@ html[data-theme="dark"] .order-lookup-result h2 {
 
   .order-lookup-primary,
   .admin-orders-primary {
-    width: calc(100vw - 28px);
+    width: min(100%, 100vw - 28px);
     padding: 22px 0 55px;
   }
 
@@ -8731,7 +8709,7 @@ html[data-theme="dark"] .admin-review-card {
   font-weight: 700;
 }
 
-.checkout-voucher-control > div {
+.checkout-voucher-control > .checkout-voucher-entry {
   display: flex;
   min-width: 0;
   gap: 7px;
@@ -8829,7 +8807,6 @@ html[data-theme="dark"] .checkout-voucher-list-toggle small { color: var(--text-
 html[data-theme="dark"] .checkout-voucher-available article { border-color: var(--border, #48404f); }
 
 @media (max-width: 420px) {
-  .checkout-voucher-control > div { flex-direction: column; }
   .checkout-voucher-button { width: 100%; }
   .checkout-voucher-list { max-height: 250px; }
   .checkout-voucher-list article { align-items: flex-start; }
@@ -8982,21 +8959,6 @@ html[data-theme="dark"] .checkout-voucher-available article { border-color: var(
   font-weight: 700;
   cursor: pointer;
 }
-.checkout-address-detail-card {
-  position: relative;
-  margin-bottom: 8px;
-  border: 1px solid #e3dbea;
-  border-radius: 10px;
-  background: #fff;
-}
-.checkout-address-detail-card > label {
-  display: grid;
-  grid-template-columns: 20px 1fr;
-  gap: 10px;
-  padding: 12px;
-}
-.checkout-address-detail-card.is-da-chon { border-color: #7041a6; background: #faf7fd; }
-.checkout-address-edit { position: absolute; right: 8px; bottom: 8px; }
 .checkout-address-form,
 .checkout-address-map {
   display: grid;
@@ -9010,8 +8972,6 @@ html[data-theme="dark"] .checkout-voucher-available article { border-color: var(
 .checkout-address-form {
   width: 100%;
 }
-.checkout-address-form-grid,
-.checkout-address-form-grid.checkout-address-form-grid,
 .checkout-address-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -9164,10 +9124,15 @@ html[data-theme="dark"] .checkout-voucher-available article { border-color: var(
   .checkout-address-field-wide { grid-column: auto; }
   .checkout-address-map-canvas { height: 240px; }
   .checkout-address-dialog {
-    width: calc(100vw - 20px);
-    max-height: calc(100dvh - 20px);
+    inset-block-start: var(--address-viewport-center, 50%);
+    width: calc(100% - 20px);
+    max-height: calc(var(--address-viewport-height, 100dvh) - 20px);
   }
-  .checkout-address-dialog-shell { max-height: calc(100dvh - 20px); }
+  .checkout-address-dialog-shell {
+    max-height: calc(var(--address-viewport-height, 100dvh) - 22px);
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 86px 16px;
+  }
   .checkout-address-dialog-heading { padding: 14px 14px 12px; }
   .checkout-address-dialog-body { padding: 12px 14px 16px; }
 }
@@ -9185,4 +9150,387 @@ html[data-theme="dark"] .checkout-voucher-available article { border-color: var(
   .combo-detail { grid-template-columns: 1fr; gap: 22px; }
   .combo-detail-image { position: static; min-height: 240px; max-height: 320px; }
   .combo-component { align-items: flex-start; }
+}
+
+/* Bố cục gọn và vùng bấm dễ dùng trên màn hình nhỏ. */
+body[data-page="home"] .site-shell #footer,
+body[data-page="products"] .site-shell #footer {
+  margin-top: 44px;
+}
+
+.footer-column .contact-item > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.checkout-address-dialog,
+.checkout-address-dialog-heading,
+.checkout-address-dialog .checkout-address-form,
+.checkout-address-dialog .checkout-address-map {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.checkout-address-map-heading > div {
+  display: grid;
+  gap: 4px;
+}
+
+html[data-theme="dark"] .checkout-address-dialog-eyebrow {
+  color: #c6a1e9;
+}
+
+html[data-theme="dark"] .detail-variant-button.is-selected {
+  color: #ead4ff;
+  border-color: #c6a1e9;
+}
+
+html[data-theme="dark"] .detail-variant-button.is-out-of-stock small,
+html[data-theme="dark"] .checkout-address-dialog .checkout-address-map-error {
+  color: #ffb9c7;
+}
+
+.checkout-address-dialog-heading h2 {
+  color: var(--text);
+}
+
+.checkout-address-dialog .checkout-address-form-grid label,
+.checkout-address-dialog .checkout-address-default,
+.checkout-address-dialog .checkout-address-map-heading span,
+.checkout-address-dialog .checkout-address-coordinates {
+  color: var(--muted);
+}
+
+.checkout-address-dialog input:not([type="checkbox"]),
+.checkout-address-dialog textarea {
+  background: var(--background);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .product-sale-location {
+    min-height: 30px;
+  }
+
+  .product-sale-location span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .site-footer .contact-cot {
+    grid-column: 1 / -1;
+  }
+
+  .detail-variant-choice > span {
+    line-height: 44px;
+  }
+
+  .detail-variant-button,
+  .checkout-address-dialog-close,
+  .checkout-address-dialog button[data-address-cancel],
+  .checkout-address-dialog button[data-address-search],
+  .checkout-address-dialog button[type="submit"],
+  .checkout-address-dialog input:not([type="checkbox"]),
+  .checkout-address-dialog textarea {
+    min-height: 44px;
+  }
+
+  .checkout-address-dialog-close {
+    flex: 0 0 44px;
+  }
+
+  .checkout-address-dialog input:not([type="checkbox"]),
+  .checkout-address-dialog textarea {
+    font-size: 16px;
+  }
+
+  .checkout-address-dialog .checkout-address-map-canvas {
+    height: clamp(150px, 34dvh, 240px);
+  }
+
+  .checkout-address-dialog .checkout-address-form-actions button {
+    flex: 1 1 0;
+  }
+}
+
+/* Tiến trình đơn hàng dùng chung cho tài khoản và tra cứu khách. */
+.order-progress {
+  container-type: inline-size;
+  min-width: 0;
+  margin: 14px 0;
+  padding: 14px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.order-progress h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.order-progress p {
+  margin: 0;
+}
+
+.order-progress-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.order-progress-step {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 6px;
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.order-progress-step::before {
+  content: "";
+  position: absolute;
+  inset: 14px calc(50% - 1px) auto calc(-50% - 3px);
+  border-top: 2px solid var(--border);
+}
+
+.order-progress-step:first-child::before {
+  content: none;
+}
+
+.order-progress-step:is(.is-done, .is-current)::before {
+  border-color: #a87aca;
+}
+
+.order-progress-icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  color: var(--muted);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  font-weight: 750;
+  font-size: 13px;
+}
+
+.order-progress-step.is-done .order-progress-icon {
+  color: var(--text);
+  border-color: #a87aca;
+}
+
+.order-progress-step.is-current .order-progress-icon {
+  color: #fff;
+  background: #7041a6;
+  border-color: #7041a6;
+}
+
+.order-progress-step.is-current strong {
+  color: #62368d;
+}
+
+.order-progress-step strong {
+  display: block;
+  font-size: 13px;
+}
+
+.order-progress small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.order-progress small + small {
+  margin-top: 3px;
+}
+
+.order-progress-cancelled {
+  color: #9c3151;
+  font-size: 14px;
+}
+
+html[data-theme="dark"] .order-progress-step.is-current strong {
+  color: #e5c5ff;
+}
+
+html[data-theme="dark"] .order-progress-cancelled {
+  color: #ffbdcf;
+}
+
+@container (max-width: 500px) {
+  .order-progress-steps {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .order-progress-step {
+    grid-template-columns: 30px minmax(0, 1fr);
+    align-items: start;
+    justify-items: start;
+    gap: 10px;
+    text-align: start;
+  }
+
+  .order-progress-step:not(:last-child)::before {
+    content: "";
+    inset: 30px auto -10px 14px;
+    border-top: 0;
+    border-left: 2px solid var(--border);
+  }
+
+  .order-progress-step:last-child::before {
+    content: none;
+  }
+
+  .order-progress-step.is-current::before {
+    border-color: var(--border);
+  }
+}
+
+/* Chỉ chỉnh bố cục thẻ địa chỉ và voucher trong trang Thanh toán. */
+html[data-theme="dark"] body[data-page="checkout"] :is(
+  .checkout-frame-heading h2, .checkout-summary h2, .checkout-product-tong, .checkout-voucher-discount strong
+) {
+  color: #e0c8f5;
+}
+
+body[data-page="checkout"] .checkout-address-detail-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 12px;
+  cursor: default;
+}
+
+body[data-page="checkout"] .checkout-address-detail-card > label {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+body[data-page="checkout"] .checkout-address-detail-card input[type="radio"] {
+  appearance: auto;
+  position: static;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: #7041a6;
+}
+
+body[data-page="checkout"] .checkout-address-detail-card input[type="radio"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+body[data-page="checkout"] .checkout-address-detail-content {
+  gap: 4px;
+}
+
+body[data-page="checkout"] .checkout-recipient-row {
+  gap: 4px 8px;
+}
+
+body[data-page="checkout"] .checkout-recipient-row strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+body[data-page="checkout"] .checkout-recipient-row em {
+  color: var(--text);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+}
+
+body[data-page="checkout"] :is(.checkout-recipient-phone, .checkout-full-full-address-detail) {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+body[data-page="checkout"] .checkout-address-edit {
+  justify-self: end;
+  align-self: start;
+}
+
+body[data-page="checkout"] :is(.checkout-address-edit, .checkout-address-add) {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+body[data-page="checkout"] .checkout-address-detail-toolbar {
+  flex-wrap: wrap;
+}
+
+body[data-page="checkout"] .checkout-shipping-region {
+  margin-top: 14px;
+}
+
+body[data-page="checkout"] .checkout-voucher-available,
+body[data-page="checkout"] .checkout-voucher-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-page="checkout"] .checkout-voucher-list article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+}
+
+body[data-page="checkout"] .checkout-voucher-list article > div {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+
+body[data-page="checkout"] .checkout-voucher-list article strong {
+  overflow-wrap: anywhere;
+}
+
+body[data-page="checkout"] .checkout-voucher-list article :is(span, small),
+body[data-page="checkout"] .checkout-voucher-list-toggle small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+body[data-page="checkout"] .checkout-voucher-list article button {
+  min-height: 36px;
+  margin-left: auto;
+}
+
+body[data-page="checkout"] .checkout-voucher-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+body[data-page="checkout"] .checkout-voucher-remove {
+  grid-column: 2;
+}
+
+@media (max-width: 600px) {
+  body[data-page="checkout"] :is(.checkout-address-add, .checkout-address-edit, .checkout-voucher-list article button) {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  body[data-page="checkout"] .checkout-address-detail-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -60,7 +60,7 @@ async function startAdminPage() {
       window.location.replace("employee-account.html");
       return;
     }
-    mountAdminShell(result.user, page, employeePortal ? "employee" : "admin");
+    mountAdminShell(result.user, page, employeePortal ? "employee" : "admin", session.token);
     gate.hidden = true;
     root.hidden = false;
 

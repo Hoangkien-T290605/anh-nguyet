@@ -11,10 +11,22 @@ export async function mountEmployeeDashboard() {
   try {
     const result = await apiRequest("/employee/dashboard", { headers: { Authorization: `Bearer ${token}` } });
     const data = result.data;
-    const cards = [["Tổng đơn hàng", data.total_orders], ["Chờ xử lý", data.pending_orders], ["Đang xử lý", data.processing_orders], ["Đang giao", data.shipping_orders], ["Sản phẩm sắp hết", data.low_stock_products], ["Đánh giá cần kiểm tra", data.reviews_needing_attention]];
-    metrics.innerHTML = cards.map(([label, value]) => `<article class="admin-employee-metric"><span>${escapeHTML(label)}</span><strong>${value === null || value === undefined ? "Chưa khả dụng" : Number(value).toLocaleString("vi-VN")}</strong></article>`).join("");
+    const orderIcon = "icon_quan_ly_don_hang.png";
+    const cards = [
+      [orderIcon, "Đơn hàng thực tế", data.total_orders],
+      [orderIcon, "Đơn hàng mô phỏng", data.simulation_orders],
+      [orderIcon, "Chờ xác nhận", data.pending_orders],
+      [orderIcon, "Đang xử lý", data.processing_orders],
+      [orderIcon, "Đang giao", data.shipping_orders],
+      ["icon_quan_ly_ton_kho.png", "Sản phẩm sắp hết", data.low_stock_products],
+      ["icon_quan_ly_danh_gia.png", "Đánh giá đang ẩn", data.reviews_needing_attention],
+    ];
+    metrics.innerHTML = cards.map(([icon, label, value]) => `<article class="admin-stat-card">
+      <img class="admin-stat-icon" src="./assets/${icon}" width="40" height="40" alt="" />
+      <div><small>${escapeHTML(label)}</small><strong>${value == null ? "Chưa khả dụng" : Number(value).toLocaleString("vi-VN")}</strong></div>
+    </article>`).join("");
     metrics.hidden = false;
-    message.textContent = "Thống kê được tải từ dữ liệu hệ thống hiện tại.";
+    message.hidden = true;
   } catch (error) {
     message.textContent = error.message || "Không thể tải thống kê Nhân viên.";
     message.classList.add("is-error");

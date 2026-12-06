@@ -28,6 +28,9 @@ const {
   variantStockUpdateParams,
 } = require("./variant-cart-policy");
 const { registerProductDeleteRoute } = require("./product-delete");
+const { checkColumns, queueJoin, serializeCheck, registerStaffQueueRoutes } = require("./staff-queue");
+const { isSimulation, simulationCondition, actualOrdersCondition, buildSimulationTimeline } = require("./simulation-orders");
+let staffQueueReady = false;
 const { createRateLimiter } = require("./auth-rate-limit");
 const { isAllowedCorsOrigin, parseAllowedOrigins } = require("./cors-policy");
 const { configureTrustedProxies } = require("./trusted-proxy");
@@ -618,15 +621,15 @@ let coCotSnapshotKhuVucVanChuyen = false;
 let coCotTrangThaiLuotVoucher = false;
 let coCotMetadataVoucher = false;
 
-function cotVoucherDonHangSelect() {
+function cotVoucherDonHangSelect(prefix = "") {
   return coBangVoucher && coCotVoucherDonHang
-    ? ", voucher_id, voucher_code, voucher_campaign_name, voucher_discount_type, voucher_discount_value, discount_amount"
+    ? `, ${prefix}voucher_id, ${prefix}voucher_code, ${prefix}voucher_campaign_name, ${prefix}voucher_discount_type, ${prefix}voucher_discount_value, ${prefix}discount_amount`
     : ", NULL AS voucher_id, NULL AS voucher_code, NULL AS voucher_campaign_name, NULL AS voucher_discount_type, NULL AS voucher_discount_value, 0 AS discount_amount";
 }
 
-function cotKhuVucVanChuyenDonHangSelect() {
+function cotKhuVucVanChuyenDonHangSelect(prefix = "") {
   return coCotSnapshotKhuVucVanChuyen
-    ? ", shipping_region_code, shipping_region_name"
+    ? `, ${prefix}shipping_region_code, ${prefix}shipping_region_name`
     : ", NULL AS shipping_region_code, NULL AS shipping_region_name";
 }
 
@@ -1570,6 +1573,7 @@ function chuanHoaChiTietDonHang(row) {
 
 // Chuẩn hóa đơn và danh sách chi tiết theo hợp đồng API.
 function chuanHoaDonHang(row, items = []) {
+  const simulated = isSimulation(row.request_fingerprint);
   return {
     id: String(row.id),
     user_address_id:
@@ -1593,6 +1597,10 @@ function chuanHoaDonHang(row, items = []) {
     payment_status: row.payment_status || "pending",
     created_at: row.created_at,
     updated_at: row.updated_at,
+    ...(simulated ? {
+      is_simulation: true,
+      simulation_timeline: buildSimulationTimeline(row.created_at, row.idempotency_key, row.shipping_region_code),
+    } : {}),
     items,
   };
 }
@@ -3936,16 +3944,20 @@ app.post("/api/employee-invitations/:token/accept", async (req, res) => {
 
 app.get("/api/employee/dashboard", xacThucToken, yeuCauQuyenNhanVien, async (_req, res) => {
   try {
-    const [statusRows] = await pool.execute("SELECT status, COUNT(*) AS total FROM orders GROUP BY status");
+    const [statusRows] = await pool.execute(`SELECT status, COUNT(*) AS total FROM orders WHERE ${actualOrdersCondition()} GROUP BY status`);
     const byStatus = Object.fromEntries(statusRows.map((row) => [row.status, Number(row.total)]));
-    const [[orderCount]] = await pool.execute("SELECT COUNT(*) AS total FROM orders");
-    const [[lowStock]] = await pool.execute("SELECT COUNT(*) AS total FROM products WHERE stock BETWEEN 1 AND 5 AND active = 1");
+    const totalOrders = Object.values(byStatus).reduce((sum, count) => sum + count, 0);
+    const [[simulated]] = await pool.execute(`SELECT COUNT(*) AS total FROM orders WHERE ${simulationCondition()}`);
+    const stock = coBangVariant
+      ? "COALESCE((SELECT SUM(v.stock) FROM product_variants v WHERE v.product_id = p.id), p.stock)"
+      : "p.stock";
+    const [[lowStock]] = await pool.execute(`SELECT COUNT(*) AS total FROM products p WHERE ${stock} BETWEEN 1 AND 5 AND p.active = 1`);
     let reviewsNeedingAttention = null;
     if (coCotDanhGiaTaiKhoan) {
       const [[reviewCount]] = await pool.execute("SELECT COUNT(*) AS total FROM product_reviews WHERE is_visible = 0");
       reviewsNeedingAttention = Number(reviewCount.total);
     }
-    return res.json({ success: true, data: { total_orders: Number(orderCount.total), pending_orders: byStatus.pending_confirmation || 0, processing_orders: (byStatus.confirmed || 0) + (byStatus.preparing || 0), shipping_orders: byStatus.shipping || 0, low_stock_products: Number(lowStock.total), reviews_needing_attention: reviewsNeedingAttention } });
+    return res.json({ success: true, data: { total_orders: totalOrders, simulation_orders: Number(simulated.total), pending_orders: byStatus.pending_confirmation || 0, processing_orders: (byStatus.confirmed || 0) + (byStatus.preparing || 0), shipping_orders: byStatus.shipping || 0, low_stock_products: Number(lowStock.total), reviews_needing_attention: reviewsNeedingAttention } });
   } catch (error) {
     console.error("Lỗi tải tổng quan nhân viên:", error.code || "UNKNOWN");
     return res.status(500).json({ success: false, message: "Không thể tải tổng quan nhân viên" });
@@ -4205,7 +4217,7 @@ app.delete("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (r
     const [[history]] = await connection.execute(
       `SELECT
         (SELECT COUNT(*) FROM voucher_redemptions WHERE voucher_id = ?) AS redemption_count,
-        (SELECT COUNT(*) FROM orders WHERE voucher_id = ? OR (voucher_id IS NULL AND voucher_code = ?)) AS order_count`,
+        (SELECT COUNT(*) FROM orders WHERE NOT ${simulationCondition()} AND (voucher_id = ? OR (voucher_id IS NULL AND voucher_code = ?))) AS order_count`,
       [id, id, voucher.code],
     );
     if (Number(history.redemption_count) > 0 || Number(history.order_count) > 0) {
@@ -5353,7 +5365,7 @@ app.get("/api/orders", xacThucToken, async (req, res) => {
     const [orders] = await pool.execute(
       `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address,
               subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status, payment_method,
-              payment_status, created_at, updated_at
+              payment_status, created_at, updated_at, request_fingerprint, idempotency_key
        FROM orders
        WHERE customer_id = ?${whereStatus}
        ORDER BY created_at DESC, id DESC
@@ -5393,7 +5405,7 @@ app.get("/api/orders/:id", xacThucToken, async (req, res) => {
     const [orders] = await pool.execute(
       `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address,
               subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status, payment_method,
-              payment_status, created_at, updated_at
+              payment_status, created_at, updated_at, request_fingerprint, idempotency_key
        FROM orders
        WHERE id = ? AND customer_id = ?
        LIMIT 1`,
@@ -5501,23 +5513,29 @@ app.get(
       }
 
       const periodValues = [from, to];
+      const scope = req.query.scope ?? "actual";
+      if (!["actual", "simulation"].includes(scope)) {
+        return res.status(400).json({ success: false, message: "Phạm vi thống kê không hợp lệ." });
+      }
+      const orderScope = scope === "simulation" ? simulationCondition() : actualOrdersCondition();
+      const orderScopeAlias = scope === "simulation" ? simulationCondition("o") : actualOrdersCondition("o");
       const [productRows, orderCountRows, customerRows, revenueRows, statusRows, seriesRows, recentRows, topProductRows] = await Promise.all([
         pool.execute("SELECT COUNT(*) AS total FROM products"),
-        pool.execute("SELECT COUNT(*) AS total FROM orders WHERE created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)", periodValues),
+        pool.execute(`SELECT COUNT(*) AS total FROM orders WHERE ${orderScope} AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, periodValues),
         pool.execute("SELECT COUNT(*) AS total FROM users WHERE role = 'customer'"),
-        pool.execute("SELECT COALESCE(SUM(total_amount), 0) AS total FROM orders WHERE status = 'completed' AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)", periodValues),
-        pool.execute("SELECT status, COUNT(*) AS count FROM orders WHERE created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY) GROUP BY status", periodValues),
+        pool.execute(`SELECT COALESCE(SUM(total_amount), 0) AS total FROM orders WHERE ${orderScope} AND status = 'completed' AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, periodValues),
+        pool.execute(`SELECT status, COUNT(*) AS count FROM orders WHERE ${orderScope} AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY) GROUP BY status`, periodValues),
         pool.execute(`SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS date,
           COUNT(*) AS order_count,
           COALESCE(SUM(CASE WHEN status = 'completed' THEN total_amount ELSE 0 END), 0) AS revenue
           FROM orders
-          WHERE created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)
+          WHERE ${orderScope} AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)
           GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
           ORDER BY DATE_FORMAT(created_at, '%Y-%m-%d') ASC`, periodValues),
         pool.execute(`SELECT o.id, o.recipient_name, o.created_at, o.total_amount, o.status,
           COALESCE(NULLIF(u.full_name, ''), NULLIF(o.recipient_name, ''), 'Khách vãng lai') AS customer_name
           FROM orders o LEFT JOIN users u ON u.id = o.customer_id
-          WHERE o.created_at >= ? AND o.created_at < DATE_ADD(?, INTERVAL 1 DAY)
+          WHERE ${orderScopeAlias} AND o.created_at >= ? AND o.created_at < DATE_ADD(?, INTERVAL 1 DAY)
           ORDER BY o.created_at DESC, o.id DESC LIMIT 8`, periodValues),
         pool.execute(`SELECT oi.product_id, COALESCE(p.name, oi.product_name) AS name,
           MAX(oi.product_image) AS image,
@@ -5526,13 +5544,14 @@ app.get(
           FROM order_items oi
           INNER JOIN orders o ON o.id = oi.order_id
           LEFT JOIN products p ON p.id = oi.product_id
-          WHERE o.status = 'completed' AND o.created_at >= ? AND o.created_at < DATE_ADD(?, INTERVAL 1 DAY)
+          WHERE ${orderScopeAlias} AND o.status = 'completed' AND o.created_at >= ? AND o.created_at < DATE_ADD(?, INTERVAL 1 DAY)
           GROUP BY oi.product_id, oi.product_name, p.name
           ORDER BY quantity_sold DESC, revenue DESC LIMIT 5`, periodValues),
       ]);
       const number = (value) => Number(value) || 0;
       return res.json({
         success: true,
+        scope,
         period: { from, to },
         stats: {
           total_products: number(productRows[0][0].total),
@@ -5571,6 +5590,17 @@ app.get(
   },
 );
 
+function dieuKienLocKiemTra(staffCheck = "all") {
+  if (!["all", "unchecked", "checked"].includes(staffCheck)) {
+    throw new LoiApiDonHang(400, "Bộ lọc kiểm tra không hợp lệ");
+  }
+  if (staffCheck === "all") return "";
+  if (!staffQueueReady) {
+    throw new LoiApiDonHang(503, "Hàng đợi kiểm tra chưa sẵn sàng.");
+  }
+  return staffCheck === "checked" ? "qc.target_id IS NOT NULL" : "qc.target_id IS NULL";
+}
+
 app.get(
   "/api/admin/orders",
   xacThucToken,
@@ -5593,13 +5623,13 @@ app.get(
       if (req.query.status !== undefined) {
         if (!ORDER_STATUSES.has(req.query.status))
           throw new LoiApiDonHang(400, "Trạng thái đơn hàng không hợp lệ");
-        conditions.push("status = ?");
+        conditions.push("o.status = ?");
         values.push(req.query.status);
       }
       if (req.query.customer_type === "guest")
-        conditions.push("customer_id IS NULL");
+        conditions.push("o.customer_id IS NULL");
       else if (req.query.customer_type === "account")
-        conditions.push("customer_id IS NOT NULL");
+        conditions.push("o.customer_id IS NOT NULL");
       else if (
         req.query.customer_type !== undefined &&
         req.query.customer_type !== "all"
@@ -5607,25 +5637,27 @@ app.get(
         throw new LoiApiDonHang(400, "Loại khách hàng không hợp lệ");
       }
 
+      const staffCheckCondition = dieuKienLocKiemTra(req.query.staff_check);
+      if (staffCheckCondition) conditions.push(staffCheckCondition);
+      const checkJoin = staffQueueReady ? queueJoin("order", "o") : "";
       const where = conditions.length
         ? ` WHERE ${conditions.join(" AND ")}`
         : "";
       const [countRows] = await pool.execute(
-        `SELECT COUNT(*) AS total FROM orders${where}`,
+        `SELECT COUNT(*) AS total FROM orders o${staffCheckCondition ? checkJoin : ""}${where}`,
         values,
       );
       const offset = (page - 1) * limit;
       if (!Number.isSafeInteger(offset))
         throw new LoiApiDonHang(400, "Số trang quá lớn");
       const [orders] = await pool.execute(
-        `SELECT id, customer_id,
-              (SELECT full_name FROM users WHERE users.id = orders.customer_id LIMIT 1) AS customer_name,
-              (SELECT email FROM users WHERE users.id = orders.customer_id LIMIT 1) AS customer_email,
-              user_address_id, recipient_name, recipient_phone,
-              shipping_address, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status,
-                payment_method, payment_status, created_at, updated_at
-       FROM orders${where}
-       ORDER BY created_at DESC, id DESC
+        `SELECT o.id, o.customer_id, customer.full_name AS customer_name, customer.email AS customer_email,
+              o.user_address_id, o.recipient_name, o.recipient_phone, o.shipping_address,
+              o.subtotal, o.shipping_fee${cotKhuVucVanChuyenDonHangSelect("o.")}, o.total_amount${cotVoucherDonHangSelect("o.")},
+              o.status, o.payment_method, o.payment_status, o.created_at, o.updated_at,
+              o.request_fingerprint, o.idempotency_key${staffQueueReady ? `, ${checkColumns}` : ""}
+       FROM orders o LEFT JOIN users customer ON customer.id = o.customer_id${checkJoin}${where}
+       ORDER BY o.created_at DESC, o.id DESC
        LIMIT ? OFFSET ?`,
         [...values, limit, offset],
       );
@@ -5636,12 +5668,14 @@ app.get(
       return res.json({
         success: true,
         count: Number(countRows[0].total),
+        staff_queue_ready: staffQueueReady,
         page,
         limit,
         data: orders.map((order) => ({
           ...chuanHoaDonHang(order, itemsByOrder.get(String(order.id)) || []),
           customer_id:
             order.customer_id === null ? null : Number(order.customer_id),
+          ...(staffQueueReady ? { staff_check: serializeCheck(order) } : {}),
           customer_name: order.customer_name || null,
           customer_email: order.customer_email || null,
           customer_type: order.customer_id === null ? "guest" : "account",
@@ -6012,11 +6046,11 @@ app.get(
         `SELECT COUNT(*) AS order_count,
           SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_order_count,
           COALESCE(SUM(CASE WHEN status = 'completed' THEN total_amount ELSE 0 END), 0) AS completed_order_value
-         FROM orders WHERE customer_id = ?`,
+         FROM orders WHERE customer_id = ? AND ${actualOrdersCondition()}`,
         [customerId],
       );
       const [recentOrders] = await pool.execute(
-        `SELECT id, status, total_amount, created_at FROM orders
+        `SELECT id, status, total_amount, created_at, request_fingerprint FROM orders
          WHERE customer_id = ? ORDER BY created_at DESC, id DESC`,
         [customerId],
       );
@@ -6054,6 +6088,7 @@ app.get(
           },
           orders: recentOrders.map((order) => ({
             id: String(order.id), status: order.status,
+            is_simulation: isSimulation(order.request_fingerprint),
             total_amount: Number(order.total_amount), created_at: order.created_at,
           })),
           reviews_available: coCotDanhGiaTaiKhoan,
@@ -6340,7 +6375,7 @@ app.get("/api/products/best-sellers", async (req, res) => {
       SELECT oi.product_id, SUM(oi.quantity) AS total_sold
       FROM orders AS o
       INNER JOIN order_items AS oi ON oi.order_id = o.id
-      WHERE o.status = ? AND oi.product_id IS NOT NULL
+      WHERE o.status = ? AND ${actualOrdersCondition("o")} AND oi.product_id IS NOT NULL
       GROUP BY oi.product_id
     ) AS sold ON sold.product_id = p.id`;
 
@@ -6639,7 +6674,7 @@ app.get(
         `SELECT EXISTS(
           SELECT 1 FROM orders o
           INNER JOIN order_items oi ON oi.order_id = o.id
-          WHERE o.customer_id = ? AND o.status = 'completed' AND oi.product_id = ?
+          WHERE o.customer_id = ? AND o.status = 'completed' AND oi.product_id = ? AND ${actualOrdersCondition("o")}
         ) AS has_completed_purchase`,
         [req.user.id, productId],
       );
@@ -6695,7 +6730,7 @@ app.post(
         `SELECT EXISTS(
           SELECT 1 FROM orders o
           INNER JOIN order_items oi ON oi.order_id = o.id
-          WHERE o.customer_id = ? AND o.status = 'completed' AND oi.product_id = ?
+          WHERE o.customer_id = ? AND o.status = 'completed' AND oi.product_id = ? AND ${actualOrdersCondition("o")}
         ) AS has_completed_purchase`,
         [req.user.id, productId],
       );
@@ -7171,11 +7206,14 @@ app.get(
         values.push(`${toDate} 00:00:00`);
       }
 
+      const staffCheckCondition = dieuKienLocKiemTra(req.query.staff_check);
+      if (staffCheckCondition) conditions.push(staffCheckCondition);
+
       const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
       const [[countRow]] = await pool.execute(
         `SELECT COUNT(*) AS total
          FROM product_reviews r
-         INNER JOIN products p ON p.id = r.product_id
+         INNER JOIN products p ON p.id = r.product_id${staffQueueReady ? queueJoin("review", "r") : ""}
          ${where}`,
         values,
       );
@@ -7184,9 +7222,9 @@ app.get(
       const [rows] = await pool.execute(
         `SELECT r.id, r.product_id, r.customer_name, r.customer_id, r.rating,
           r.comment, r.media, r.is_visible${cotMetadataDanhGiaSelect()},
-          r.created_at, p.name AS product_name
+          r.created_at, p.name AS product_name${staffQueueReady ? `, ${checkColumns}` : ""}
          FROM product_reviews r
-         INNER JOIN products p ON p.id = r.product_id
+         INNER JOIN products p ON p.id = r.product_id${staffQueueReady ? queueJoin("review", "r") : ""}
          ${where}
          ORDER BY r.created_at DESC, r.id DESC
          LIMIT ? OFFSET ?`,
@@ -7195,9 +7233,10 @@ app.get(
       return res.json({
         success: true,
         count: Number(countRow.total),
+        staff_queue_ready: staffQueueReady,
         page,
         limit,
-        data: rows.map(chuanHoaDanhGia),
+        data: rows.map((row) => ({ ...chuanHoaDanhGia(row), ...(staffQueueReady ? { staff_check: serializeCheck(row) } : {}) })),
       });
     } catch (error) {
       if (error instanceof LoiApiDonHang) {
@@ -7222,16 +7261,16 @@ app.get(
       const [[row]] = await pool.execute(
         `SELECT r.id, r.product_id, r.customer_name, r.customer_id, r.rating,
           r.comment, r.media, r.is_visible${cotMetadataDanhGiaSelect()},
-          r.created_at, p.name AS product_name,
+          r.created_at, p.name AS product_name${staffQueueReady ? `, ${checkColumns}` : ""},
           u.email AS customer_email, u.phone AS customer_phone
          FROM product_reviews r
-         INNER JOIN products p ON p.id = r.product_id
+         INNER JOIN products p ON p.id = r.product_id${staffQueueReady ? queueJoin("review", "r") : ""}
          LEFT JOIN users u ON u.id = r.customer_id
          WHERE r.id = ? LIMIT 1`,
         [id],
       );
       if (!row) return res.status(404).json({ success: false, message: "Không tìm thấy đánh giá" });
-      return res.json({ success: true, data: chuanHoaDanhGia(row) });
+      return res.json({ success: true, data: { ...chuanHoaDanhGia(row), ...(staffQueueReady ? { staff_check: serializeCheck(row) } : {}) } });
     } catch (error) {
       if (error instanceof LoiApiDonHang) {
         return res.status(error.status).json({ success: false, message: error.message });
@@ -7584,6 +7623,14 @@ app.put(
   },
 );
 
+registerStaffQueueRoutes(app, {
+  pool,
+  authenticate: xacThucToken,
+  staffOnly: yeuCauQuyenNhanVien,
+  isReady: () => staffQueueReady,
+  reviewsEnabled: () => coCotDanhGiaTaiKhoan,
+});
+
 registerProductDeleteRoute(app, {
   pool,
   authenticate: xacThucToken,
@@ -7613,6 +7660,7 @@ async function khoiDongMayChu() {
       await connection.ping();
       const [tableRows] = await boKetNoiGoc.query("SHOW TABLES");
       const tableNames = tableRows.map((row) => Object.values(row)[0]);
+      staffQueueReady = tableNames.includes("staff_queue_checks");
       coSoDuLieuDungTenViet = tableNames.includes("san_pham") && !tableNames.includes("products");
       coBangVariant = tableNames.includes("product_variants");
       coBangVariantCart = tableNames.includes("cart_items");

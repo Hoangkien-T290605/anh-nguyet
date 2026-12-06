@@ -256,7 +256,7 @@ export async function mountCheckout() {
         <div><strong>Chọn vị trí giao hàng</strong><span>Nhấn bản đồ hoặc kéo ghim để chọn tọa độ.</span></div>
       </div>
       <div class="checkout-address-search">
-        <input name="address-map-search" maxlength="300" placeholder="Tìm địa chỉ..." />
+        <input name="address-map-search" aria-label="Địa chỉ cần tìm trên bản đồ" maxlength="300" placeholder="Tìm địa chỉ..." />
         <button type="button" data-address-search>Tìm</button>
       </div>
       <div class="checkout-address-map-canvas" data-address-map></div>
@@ -328,10 +328,10 @@ export async function mountCheckout() {
         : "Thêm địa chỉ giao hàng";
     body.innerHTML = guest ? hienThiBieuMauKhach() : hienThiBieuMauDiaChi();
     if (!dialog.open) dialog.showModal();
+    capNhatVungHienPopup();
     document.body.classList.add("checkout-address-dialog-open");
     requestAnimationFrame(() => {
       khoiTaoBanDoDiaChi();
-      body.querySelector("[name=\"recipient_name\"]")?.focus();
     });
   }
 
@@ -348,17 +348,17 @@ export async function mountCheckout() {
     if (restoreScroll) document.body.classList.remove("checkout-address-dialog-open");
   }
 
-  function capNhatGhimTuToaDo(latitude, longitude) {
+  function capNhatGhimTuToaDo(latitude, longitude, centerMap = true) {
     addressDraft.latitude = Number(latitude.toFixed(7));
     addressDraft.longitude = Number(longitude.toFixed(7));
     const coords = [addressDraft.latitude, addressDraft.longitude];
     if (addressMap) {
-      addressMap.setView(coords, Math.max(addressMap.getZoom(), 15));
+      if (centerMap) addressMap.setView(coords, Math.max(addressMap.getZoom(), 15));
       if (!addressMarker) {
         addressMarker = globalThis.L.marker(coords, { draggable: true }).addTo(addressMap);
         addressMarker.on("dragend", () => {
           const point = addressMarker.getLatLng();
-          capNhatGhimTuToaDo(point.lat, point.lng);
+          capNhatGhimTuToaDo(point.lat, point.lng, false);
         });
       } else {
         addressMarker.setLatLng(coords);
@@ -434,6 +434,17 @@ export async function mountCheckout() {
   }
 
   const addressDialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
+
+  // Trên điện thoại, dùng phần cửa sổ còn nhìn thấy khi bàn phím che trang.
+  function capNhatVungHienPopup() {
+    const viewport = window.visualViewport;
+    if (!viewport || !addressDialog?.open) return;
+    addressDialog.style.setProperty("--address-viewport-height", `${viewport.height}px`);
+    addressDialog.style.setProperty("--address-viewport-center", `${viewport.offsetTop + viewport.height / 2}px`);
+  }
+
+  window.visualViewport?.addEventListener("resize", capNhatVungHienPopup);
+  window.visualViewport?.addEventListener("scroll", capNhatVungHienPopup);
   addressDialog?.addEventListener("close", () => {
     addressFormOpen = false;
     editingAddressId = null;
@@ -452,13 +463,53 @@ export async function mountCheckout() {
   });
 
   const addressDialogBody = addressDialog?.querySelector("[data-address-dialog-body]");
-  addressDialogBody?.addEventListener("click", (event) => {
+  addressDialogBody?.addEventListener("click", async (event) => {
     const cancelButton = event.target.closest("[data-address-cancel]");
     if (cancelButton) {
       event.preventDefault();
       dongPopupDiaChi();
       return;
     }
+
+    // Bắt nút tìm trong popup và cập nhật các trường mà không dựng lại bản đồ.
+    const searchButton = event.target.closest("[data-address-search]");
+    if (!searchButton) return;
+    const form = searchButton.closest("form");
+    const query = form.elements["address-map-search"].value.trim();
+    if (!query) return;
+    searchButton.disabled = true;
+    try {
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(query)}`, {
+        headers: { "Accept-Language": "vi" },
+      });
+      if (!response.ok) throw new Error("Không thể tìm địa chỉ.");
+      const [point] = await response.json();
+      if (!point) throw new Error("Không tìm thấy địa chỉ phù hợp.");
+      if (!addressDialog.open || !form.isConnected) return;
+
+      const guest = form.matches("[data-guest-address-form]");
+      const address = point.display_name || (guest ? guestShippingAddress : addressDraft.address);
+      if (guest) guestShippingAddress = address;
+      else addressDraft.address = address;
+      addressDraft.province = point.address?.state || addressDraft.province;
+      addressDraft.ward = point.address?.suburb || point.address?.city_district || addressDraft.ward;
+
+      form.elements[guest ? "guest-giao-hang-dia-chi" : "address"].value = address;
+      form.elements[guest ? "guest-province" : "province"].value = addressDraft.province;
+      form.elements[guest ? "guest-ward" : "ward"].value = addressDraft.ward;
+      capNhatGhimTuToaDo(Number(point.lat), Number(point.lon));
+    } catch (error) {
+      if (addressDialog.open && form.isConnected) {
+        hienThiThongBaoGPS(error.message || "Không thể tìm địa chỉ trên bản đồ.");
+      }
+    } finally {
+      searchButton.disabled = false;
+    }
+  });
+  addressDialogBody?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.target.name !== "address-map-search") return;
+    event.preventDefault();
+    event.target.form.querySelector("[data-address-search]").click();
   });
   addressDialogBody?.addEventListener("input", (event) => {
     if (event.target.name === "guest-nguoi-nhan-ten") guestRecipientName = event.target.value;
@@ -550,7 +601,7 @@ export async function mountCheckout() {
     if (!regions.length) {
       return `<p class="checkout-shipping-note" role="status">Chưa có khu vực giao hàng nào được kích hoạt. Cửa hàng cần cấu hình giá trước khi nhận đơn.</p>`;
     }
-    return `<label class="checkout-guest-field">Khu vực giao hàng<select name="shipping-region" required><option value="">Chọn khu vực giao hàng</option>${regions.map((region) => `<option value="${escapeHTML(region.region_code)}" ${shippingRegionCode === region.region_code ? "selected" : ""}>${escapeHTML(region.region_name)} · ${formatPrice(region.fee)}</option>`).join("")}</select></label>`;
+    return `<label class="checkout-guest-field checkout-shipping-region">Khu vực giao hàng<select name="shipping-region" required><option value="">Chọn khu vực giao hàng</option>${regions.map((region) => `<option value="${escapeHTML(region.region_code)}" ${shippingRegionCode === region.region_code ? "selected" : ""}>${escapeHTML(region.region_name)} · ${formatPrice(region.fee)}</option>`).join("")}</select></label>`;
   }
 
   // Dựng lựa chọn địa chỉ hoặc biểu mẫu thông tin khách vãng lai.
@@ -576,7 +627,7 @@ export async function mountCheckout() {
       .map((address) => {
         const id = String(address.id);
         const isSelected = id === selectedId;
-        return `<div class="checkout-address-detail-card ${isSelected ? "is-da-chon" : ""}"><label><input type="radio" name="shipping-dia-chi" value="${escapeHTML(id)}" ${isSelected ? "checked" : ""} /><span class="checkout-button-select-header" aria-hidden="true"></span><span class="checkout-address-detail-content"><span class="checkout-recipient-row"><strong>${escapeHTML(address.recipient_name || "")}</strong><span>${escapeHTML(address.phone || "")}</span>${address.is_default ? "<em>Địa chỉ mặc định</em>" : ""}</span><span class="checkout-full-full-address-detail">${escapeHTML(address.address || "")}</span></span></label><button type="button" class="checkout-address-edit" data-address-edit="${escapeHTML(id)}">Sửa</button></div>`;
+        return `<div class="checkout-address-detail-card ${isSelected ? "is-da-chon" : ""}"><label><input type="radio" name="shipping-dia-chi" value="${escapeHTML(id)}" ${isSelected ? "checked" : ""} /><span class="checkout-address-detail-content"><span class="checkout-recipient-row"><strong>${escapeHTML(address.recipient_name || "")}</strong>${address.is_default ? "<em>Địa chỉ mặc định</em>" : ""}</span><span class="checkout-recipient-phone">${escapeHTML(address.phone || "")}</span><span class="checkout-full-full-address-detail">${escapeHTML(address.address || "")}</span></span></label><button type="button" class="checkout-address-edit" data-address-edit="${escapeHTML(id)}" aria-label="Sửa địa chỉ của ${escapeHTML(address.recipient_name || "người nhận")}">Sửa</button></div>`;
       })
       .join("")}</div>`;
   }
@@ -586,10 +637,11 @@ export async function mountCheckout() {
     if (!element) return;
     const L = globalThis.L;
     if (!L?.map || !L?.tileLayer || !L?.marker) {
-      const notice = root.querySelector("[data-address-map-error]");
+      const notice = addressDialog?.querySelector("[data-address-map-error]");
       if (notice) notice.hidden = false;
       return;
     }
+    if (addressMap?.getContainer() === element) return;
     if (addressMap) addressMap.remove();
     const hasCoords = addressDraft?.latitude != null &&
       addressDraft?.longitude != null &&
@@ -598,7 +650,7 @@ export async function mountCheckout() {
     const center = hasCoords
       ? [Number(addressDraft.latitude), Number(addressDraft.longitude)]
       : [16.047079, 108.206230];
-    addressMap = L.map(element, { scrollWheelZoom: true }).setView(center, hasCoords ? 15 : 5);
+    addressMap = L.map(element, { scrollWheelZoom: false }).setView(center, hasCoords ? 15 : 5);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: "&copy; OpenStreetMap",
@@ -621,47 +673,51 @@ export async function mountCheckout() {
       },
     });
     addressMap.addControl(new LocationControl());
-    if (hasCoords) {
-      addressMarker = L.marker(center, { draggable: true }).addTo(addressMap);
-      addressMarker.on("dragend", () => {
-        const point = addressMarker.getLatLng();
-        addressDraft.latitude = Number(point.lat.toFixed(7));
-        addressDraft.longitude = Number(point.lng.toFixed(7));
-        hienThiTrangThanhToan();
-        khoiTaoBanDoDiaChi();
-      });
-    }
+    addressMarker = null;
+    if (hasCoords) capNhatGhimTuToaDo(center[0], center[1], false);
     addressMap.on("click", async (event) => {
-      addressDraft.latitude = Number(event.latlng.lat.toFixed(7));
-      addressDraft.longitude = Number(event.latlng.lng.toFixed(7));
-      if (addressMarker) addressMarker.setLatLng(event.latlng);
-      else addressMarker = L.marker(event.latlng, { draggable: true }).addTo(addressMap);
-      addressMarker.off("dragend");
-      addressMarker.on("dragend", () => {
-        const point = addressMarker.getLatLng();
-        addressDraft.latitude = Number(point.lat.toFixed(7));
-        addressDraft.longitude = Number(point.lng.toFixed(7));
-        hienThiTrangThanhToan();
-        khoiTaoBanDoDiaChi();
-      });
+      const { lat, lng } = event.latlng;
+      capNhatGhimTuToaDo(lat, lng, false);
+      const map = addressMap;
+      const guest = addressState === "guest";
+      const field = addressDialog.querySelector(guest
+        ? '[name="guest-giao-hang-dia-chi"]'
+        : '[name="address"]');
+      const previousAddress = field?.value;
+      const latitude = addressDraft.latitude;
+      const longitude = addressDraft.longitude;
       try {
-        const result = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(addressDraft.latitude)}&lon=${encodeURIComponent(addressDraft.longitude)}`, {
+        const result = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`, {
           headers: { "Accept-Language": "vi" },
         });
-        if (result.ok) {
-          const data = await result.json();
-          if (data?.display_name) {
-            if (addressState === "guest") guestShippingAddress = data.display_name;
-            else addressDraft.address = data.display_name;
-          }
-        }
+        if (!result.ok) return;
+        const data = await result.json();
+        // Giữ nội dung vừa nhập và vị trí mới chọn trong lúc chờ phản hồi.
+        if (!data?.display_name || !field?.isConnected || !addressDialog.open ||
+          map !== addressMap || latitude !== addressDraft.latitude || longitude !== addressDraft.longitude ||
+          field.value !== previousAddress) return;
+        field.value = data.display_name;
+        if (guest) guestShippingAddress = data.display_name;
+        else addressDraft.address = data.display_name;
       } catch {
-        // Địa chỉ thủ công vẫn được phép khi dịch vụ reverse geocoding không truy cập được.
+        // Người dùng vẫn có thể nhập địa chỉ thủ công.
       }
-      hienThiTrangThanhToan();
-      khoiTaoBanDoDiaChi();
     });
     requestAnimationFrame(() => addressMap?.invalidateSize());
+  }
+
+  // Chỉ lọc nhãn hiển thị. Giỏ và dữ liệu gửi khi đặt đơn vẫn giữ SKU và Variant.
+  function checkoutVariantDetails(sku, variantName, options) {
+    const legacy = /^LEGACY-/i.test(String(sku || ""));
+    const isDefault = (value) => /^(mặc định|default)$/i.test(String(value || "").trim());
+    const choices = Array.isArray(options)
+      ? options.filter((option) => !legacy || !isDefault(option.value))
+        .map((option) => `${option.name}: ${option.value}`).join(" · ")
+      : "";
+    return [
+      choices || (legacy && isDefault(variantName) ? "" : variantName),
+      sku && !legacy ? `SKU: ${sku}` : "",
+    ].filter(Boolean);
   }
 
   // Hiển thị sản phẩm, số lượng và tổng tiền dự kiến.
@@ -673,10 +729,8 @@ export async function mountCheckout() {
         const name = escapeHTML(item.name || "Sản phẩm");
         const quantity = Math.max(1, Number(item.quantity) || 1);
         const itemTotal = Number(item.price || 0) * quantity;
-        const options = Array.isArray(item.options)
-          ? item.options.map((option) => `${option.name}: ${option.value}`).join(" · ")
-          : "";
-        return `<article class="checkout-product-row"><div class="checkout-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${name}" loading="lazy" data-checkout-image />` : ""}<span ${image ? "hidden" : ""}>❋</span></div><div class="checkout-product-info"><span>${escapeHTML(item.category || "Sản phẩm")}</span><strong>${name}</strong>${item.variant_name && !options ? `<small>${escapeHTML(item.variant_name)}</small>` : ""}${item.sku ? `<small>SKU: ${escapeHTML(item.sku)}</small>` : ""}${options ? `<small>${escapeHTML(options)}</small>` : ""}<small>${formatPrice(item.price)} × ${quantity}</small></div><strong class="checkout-product-tong">${formatPrice(itemTotal)}</strong><span class="checkout-product-code" hidden>${escapeHTML(id)}</span></article>`;
+        const details = checkoutVariantDetails(item.sku, item.variant_name, item.options);
+        return `<article class="checkout-product-row"><div class="checkout-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${name}" loading="lazy" data-checkout-image />` : ""}<span ${image ? "hidden" : ""}>❋</span></div><div class="checkout-product-info"><span>${escapeHTML(item.category || "Sản phẩm")}</span><strong>${name}</strong>${details.map((detail) => `<small>${escapeHTML(detail)}</small>`).join("")}<small>${formatPrice(item.price)} × ${quantity}</small></div><strong class="checkout-product-tong">${formatPrice(itemTotal)}</strong><span class="checkout-product-code" hidden>${escapeHTML(id)}</span></article>`;
       })
       .join("");
   }
@@ -705,13 +759,7 @@ export async function mountCheckout() {
         <div class="checkout-success-frame">
           <h2>Sản phẩm đã đặt</h2>
           ${orderItems.map((item) => {
-            const details = [
-              item.variant_name_snapshot || "",
-              item.variant_sku ? `SKU: ${item.variant_sku}` : "",
-              Array.isArray(item.variant_options)
-                ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
-                : "",
-            ].filter(Boolean).join(" · ");
+            const details = checkoutVariantDetails(item.variant_sku, item.variant_name_snapshot, item.variant_options).join(" · ");
             return `<div class="checkout-success-item"><span>${escapeHTML(item.product_name || "Sản phẩm")} × ${Number(item.quantity) || 0}${details ? `<small>${escapeHTML(details)}</small>` : ""}</span><strong>${formatPrice(item.line_total)}</strong></div>`;
           }).join("")}
           <div class="checkout-success-item"><span>Giao hàng · ${escapeHTML(createdOrder.shipping_region_name || "Khu vực đã chọn")}</span><strong>${formatPrice(createdOrder.shipping_fee)}</strong></div>
@@ -738,12 +786,16 @@ export async function mountCheckout() {
       ? "Không tải được"
       : shippingFeeReady
         ? formatPrice(shippingFee)
-        : "Chưa cấu hình";
+        : activeShippingRegions.length && !selectedShippingRegion
+          ? "Chưa gồm phí vận chuyển"
+          : "Chưa cấu hình";
     const shippingFeeNote = checkoutConfigError
       ? "Không thể xác định phí vận chuyển. Vui lòng thử tải lại trang trước khi đặt hàng."
       : shippingFeeReady
-        ? "Backend sẽ xác nhận lại phí vận chuyển và tổng tiền khi tạo đơn."
-        : "";
+        ? ""
+        : activeShippingRegions.length && !selectedShippingRegion
+          ? "Chọn khu vực giao hàng để tính phí và xác nhận đặt hàng."
+          : "Hiện chưa có phí giao hàng cho khu vực này.";
     const activeVoucherResult = voucherResult && voucherCartSignature === currentCartSignature() ? voucherResult : null;
     const discountAmount = Number(activeVoucherResult?.discount_amount) || 0;
     const displaySubtotal = Number.isFinite(Number(activeVoucherResult?.subtotal))
@@ -758,18 +810,40 @@ export async function mountCheckout() {
       return Number.isFinite(minimumSubtotal) && subtotal >= minimumSubtotal;
     });
     const availableVoucherMarkup = cartEligibleVouchers.length
-      ? `<div class="checkout-voucher-available"><button class="checkout-voucher-list-toggle" type="button" data-voucher-list-toggle aria-controls="checkout-voucher-list" aria-expanded="${voucherListExpanded}"><span>Mã đang khả dụng <small>${cartEligibleVouchers.length} mã</small></span><span class="checkout-voucher-chevron" aria-hidden="true"></span></button><div class="checkout-voucher-list" id="checkout-voucher-list" aria-label="Danh sách mã giảm giá" tabindex="0" ${voucherListExpanded ? "" : "hidden"}>${cartEligibleVouchers.map((voucher) => `<article><div><strong>${escapeHTML(voucher.code)}</strong><span>${escapeHTML(voucher.campaign_name || "")}</span><small>${voucher.discount_type === "percentage" ? `${Number(voucher.discount_value)}%${voucher.maximum_discount == null ? "" : ` · tối đa ${formatPrice(voucher.maximum_discount)}`}` : formatPrice(voucher.discount_value)} · đơn tối thiểu ${formatPrice(voucher.minimum_subtotal)}</small>${voucher.ends_at ? `<small>Hạn sử dụng: ${escapeHTML(formatVoucherExpiration(voucher.ends_at))}</small>` : ""}</div><button type="button" data-voucher-choose="${escapeHTML(voucher.code)}" ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>Dùng mã</button></article>`).join("")}</div></div>`
+      ? `<div class="checkout-voucher-available">
+        <button class="checkout-voucher-list-toggle" type="button" data-voucher-list-toggle aria-controls="checkout-voucher-list" aria-expanded="${voucherListExpanded}">
+          <span>Mã đang khả dụng <small>· ${cartEligibleVouchers.length} mã</small></span>
+          <span class="checkout-voucher-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="checkout-voucher-list" id="checkout-voucher-list" aria-label="Danh sách mã giảm giá" tabindex="0" ${voucherListExpanded ? "" : "hidden"}>
+          ${cartEligibleVouchers.map((voucher) => {
+            const campaign = String(voucher.campaign_name || "").trim();
+            const showCampaign = campaign && campaign.toUpperCase() !== String(voucher.code).toUpperCase();
+            const discount = voucher.discount_type === "percentage"
+              ? `${Number(voucher.discount_value)}%${voucher.maximum_discount == null ? "" : ` · tối đa ${formatPrice(voucher.maximum_discount)}`}`
+              : formatPrice(voucher.discount_value);
+            return `<article>
+              <div><strong>${escapeHTML(voucher.code)}</strong>
+                ${showCampaign ? `<span>${escapeHTML(campaign)}</span>` : ""}
+                <small>Giảm ${discount} · Đơn tối thiểu ${formatPrice(voucher.minimum_subtotal)}</small>
+                ${voucher.ends_at ? `<small>Hạn sử dụng: ${escapeHTML(formatVoucherExpiration(voucher.ends_at))}</small>` : ""}
+              </div>
+              <button type="button" data-voucher-choose="${escapeHTML(voucher.code)}" ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>Dùng mã</button>
+            </article>`;
+          }).join("")}
+        </div>
+      </div>`
       : availableVouchers.length
         ? `<p class="checkout-voucher-message" role="status">Giỏ hàng chưa đạt điều kiện đơn tối thiểu của các mã hiện có.</p>`
         : availableVoucherMessage ? `<p class="checkout-voucher-message" role="status">${escapeHTML(availableVoucherMessage)}</p>` : "";
 
-    const voucherControlMarkup = `<div class="checkout-voucher-control"><label for="checkout-voucher-code">Mã giảm giá</label><div><input id="checkout-voucher-code" name="voucher-code" maxlength="40" autocomplete="off" value="${escapeHTML(voucherCode)}" placeholder="Nhập mã giảm giá" ${isValidatingVoucher || isSubmitting ? "disabled" : ""} /><button class="checkout-voucher-button" type="button" data-voucher-validate ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>${isValidatingVoucher ? "ĐANG KIỂM TRA..." : "ÁP DỤNG"}</button>${activeVoucherResult ? `<button class="checkout-voucher-button checkout-voucher-remove" type="button" data-voucher-remove ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>GỠ MÃ</button>` : ""}</div>${voucherMessage ? `<p class="checkout-voucher-message ${voucherError ? "is-error" : "is-success"}" role="${voucherError ? "alert" : "status"}">${escapeHTML(voucherMessage)}</p>` : ""}${voucherInfoMarkup}${activeVoucherResult ? `<div class="checkout-summary-item checkout-voucher-discount"><span>Giảm giá · ${escapeHTML(activeVoucherResult.code)}</span><strong>−${formatPrice(discountAmount)}</strong></div>` : ""}${checkoutConfig?.voucher_available === true ? availableVoucherMarkup : `<p class="checkout-shipping-note">Hiện chưa có mã giảm giá khả dụng.</p>`}</div>`;
+    const voucherControlMarkup = `<div class="checkout-voucher-control"><label for="checkout-voucher-code">Mã giảm giá</label><div class="checkout-voucher-entry"><input id="checkout-voucher-code" name="voucher-code" maxlength="40" autocomplete="off" value="${escapeHTML(voucherCode)}" placeholder="Nhập mã giảm giá" ${isValidatingVoucher || isSubmitting ? "disabled" : ""} /><button class="checkout-voucher-button" type="button" data-voucher-validate ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>${isValidatingVoucher ? "ĐANG KIỂM TRA..." : "ÁP DỤNG"}</button>${activeVoucherResult ? `<button class="checkout-voucher-button checkout-voucher-remove" type="button" data-voucher-remove ${isValidatingVoucher || isSubmitting ? "disabled" : ""}>GỠ MÃ</button>` : ""}</div>${voucherMessage ? `<p class="checkout-voucher-message ${voucherError ? "is-error" : "is-success"}" role="${voucherError ? "alert" : "status"}">${escapeHTML(voucherMessage)}</p>` : ""}${voucherInfoMarkup}${activeVoucherResult ? `<div class="checkout-summary-item checkout-voucher-discount"><span>Giảm giá · ${escapeHTML(activeVoucherResult.code)}</span><strong>−${formatPrice(discountAmount)}</strong></div>` : ""}${checkoutConfig?.voucher_available === true ? availableVoucherMarkup : `<p class="checkout-shipping-note">Hiện chưa có mã giảm giá khả dụng.</p>`}</div>`;
 
     root.innerHTML = `${validationError || requestError ? `<div class="checkout-top-row-alert checkout-alert-error" role="alert"><p>${escapeHTML(validationError || requestError)}</p></div>` : ""}<div class="checkout-layout"><div class="checkout-detail">
-      <section class="checkout-frame"><div class="checkout-frame-heading"><span class="checkout-buoc">01</span><div><h2>Thông tin nhận hàng</h2><p>${auth ? "Chọn địa chỉ đã lưu hoặc đăng nhập để tiếp tục." : "Nhập thông tin để đặt hàng không cần tài khoản."}</p></div></div>${hienThiKhuVucDiaChi()}${hienThiChonVungVanChuyen()}</section>
+      <section class="checkout-frame"><div class="checkout-frame-heading"><span class="checkout-buoc">01</span><div><h2>Thông tin nhận hàng</h2><p>${auth ? "Chọn địa chỉ đã lưu hoặc thêm địa chỉ mới" : "Nhập thông tin để đặt hàng không cần tài khoản."}</p></div></div>${hienThiKhuVucDiaChi()}${hienThiChonVungVanChuyen()}</section>
       <section class="checkout-frame"><div class="checkout-frame-heading"><span class="checkout-buoc">02</span><div><h2>Phương thức thanh toán</h2><p>Thanh toán trực tiếp khi nhận hàng.</p></div></div><label class="checkout-payment-option"><input type="radio" name="payment-method" value="cod" checked /><span><strong>Thanh toán khi nhận hàng (COD)</strong><small>Bạn thanh toán cho đơn vị giao hàng khi nhận sản phẩm.</small></span></label>${checkoutConfigError ? `<p class="checkout-top-row-alert checkout-alert-error" role="alert">${escapeHTML(checkoutConfigError)}</p>` : ""}</section>
       <section class="checkout-frame"><div class="checkout-frame-heading"><span class="checkout-buoc">03</span><div><h2>Kiểm tra đơn hàng</h2><p>${quantityCount} sản phẩm trong giỏ hàng.</p></div></div><div class="checkout-product-list">${hienThiMatHang()}</div></section>
-    </div><aside class="checkout-summary"><h2>TỔNG KẾT ĐƠN HÀNG</h2><div class="checkout-summary-item"><span>Sản phẩm (${quantityCount})</span><strong>${formatPrice(displaySubtotal)}</strong></div><div class="checkout-summary-item"><span>Phí vận chuyển</span><strong>${shippingFeeLabel}</strong></div>${voucherControlMarkup}<div class="summary-divider"></div><div class="summary-tong"><span>${shippingFeeReady ? "Tổng thanh toán dự kiến" : "Tạm tính (chưa gồm giao hàng)"}</span><strong>${formatPrice(expectedTotal)}</strong></div>${shippingFeeNote ? `<p class="checkout-shipping-note">${escapeHTML(shippingFeeNote)}</p>` : ""}<button class="checkout-button checkout-button-confirm" type="button" data-set-order ${isSubmitting || !shippingFeeReady ? "disabled" : ""}>${isSubmitting ? "ĐANG GỬI ĐƠN..." : "XÁC NHẬN ĐẶT HÀNG"}</button><a class="checkout-link-back" href="cart.html">← Quay lại giỏ hàng</a></aside></div>`;
+    </div><aside class="checkout-summary"><h2>TỔNG KẾT ĐƠN HÀNG</h2><div class="checkout-summary-item"><span>Sản phẩm (${quantityCount})</span><strong>${formatPrice(displaySubtotal)}</strong></div><div class="checkout-summary-item"><span>Phí vận chuyển</span><strong>${shippingFeeLabel}</strong></div>${voucherControlMarkup}<div class="summary-divider"></div><div class="summary-tong"><span>${shippingFeeReady ? "Tổng thanh toán dự kiến" : "Tạm tính (chưa gồm phí vận chuyển)"}</span><strong>${formatPrice(expectedTotal)}</strong></div>${shippingFeeNote ? `<p class="checkout-shipping-note" id="checkout-shipping-note" role="status">${escapeHTML(shippingFeeNote)}</p>` : ""}<button class="checkout-button checkout-button-confirm" type="button" data-set-order ${shippingFeeNote ? 'aria-describedby="checkout-shipping-note"' : ""} ${isSubmitting || !shippingFeeReady ? "disabled" : ""}>${isSubmitting ? "ĐANG GỬI ĐƠN..." : "XÁC NHẬN ĐẶT HÀNG"}</button><a class="checkout-link-back" href="cart.html">← Quay lại giỏ hàng</a></aside></div>`;
 
     if (addressState === "guest" || addressFormOpen) {
       requestAnimationFrame(khoiTaoBanDoDiaChi);
@@ -926,16 +1000,27 @@ export async function mountCheckout() {
   });
 
   root.addEventListener("change", (event) => {
+    // Chọn khu vực bằng bàn phím, chuột hoặc bộ chọn gốc trên điện thoại.
+    if (event.target.matches('[name="shipping-region"]')) {
+      const restoreFocus = root.ownerDocument.activeElement === event.target;
+      shippingRegionCode = event.target.value;
+      validationError = "";
+      hienThiTrangThanhToan();
+      if (restoreFocus) root.querySelector('[name="shipping-region"]')?.focus({ preventScroll: true });
+      return;
+    }
     if (event.target.matches('[name="payment-method"]')) {
       paymentMethod = event.target.value;
       return;
     }
     if (event.target.matches('[name="shipping-dia-chi"]')) {
+      const restoreFocus = root.ownerDocument.activeElement === event.target;
       selectedId = event.target.value;
       validationError = "";
       requestError = "";
       isSubmitting = false;
       hienThiTrangThanhToan();
+      if (restoreFocus) root.querySelector('[name="shipping-dia-chi"]:checked')?.focus({ preventScroll: true });
     }
     if (event.target.name === "is_default" && addressFormOpen) {
       addressDraft.is_default = event.target.checked;
@@ -1047,32 +1132,6 @@ export async function mountCheckout() {
       moPopupDiaChi({ editing: target });
       return;
     }
-    if (event.target.closest("[data-address-search]")) {
-      const input = root.querySelector('[name="address-map-search"]');
-      const query = input?.value.trim();
-      if (!query) return;
-      try {
-        const response = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(query)}`, {
-          headers: { "Accept-Language": "vi" },
-        });
-        if (!response.ok) throw new Error("Không thể tìm địa chỉ.");
-        const results = await response.json();
-        if (!results.length) throw new Error("Không tìm thấy địa chỉ phù hợp.");
-        const point = results[0];
-        addressDraft.latitude = Number(Number(point.lat).toFixed(7));
-        addressDraft.longitude = Number(Number(point.lon).toFixed(7));
-        if (addressState === "guest") guestShippingAddress = point.display_name || guestShippingAddress;
-        else addressDraft.address = point.display_name || addressDraft.address;
-        addressDraft.province = point.address?.state || addressDraft.province;
-        addressDraft.ward = point.address?.suburb || point.address?.city_district || addressDraft.ward;
-        hienThiTrangThanhToan();
-        khoiTaoBanDoDiaChi();
-      } catch (error) {
-        addressError = error.message || "Không thể tìm địa chỉ trên bản đồ.";
-        hienThiTrangThanhToan();
-      }
-      return;
-    }
     const voucherListToggle = event.target.closest("[data-voucher-list-toggle]");
     if (voucherListToggle) {
       voucherListExpanded = !voucherListExpanded;
@@ -1090,11 +1149,6 @@ export async function mountCheckout() {
       voucherError = false;
       hienThiTrangThanhToan();
       return;
-    }
-    if (event.target.matches('[name="shipping-region"]')) {
-      shippingRegionCode = event.target.value;
-      validationError = "";
-      hienThiTrangThanhToan();
     }
     if (event.target.closest("[data-retry-address-detail]")) {
       await taiDanhSachDiaChi();

@@ -1,6 +1,7 @@
 // Trang quản lý đánh giá: lọc sản phẩm, xem nội dung/ảnh và kiểm duyệt.
 import { API_BASE_URL, apiRequest } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
+import { markStaffCheck, onStaffQueueRefresh, renderStaffCheck, renderStaffCheckDetail } from "../admin/staff-queue.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const PAGE_SIZE = 20;
@@ -63,6 +64,7 @@ export async function mountAdminReviews() {
   const productFilter = document.querySelector("[data-review-product]");
   const ratingFilter = document.querySelector("[data-review-rating]");
   const visibilityFilter = document.querySelector("[data-review-visibility-filter]");
+  const checkFilter = document.querySelector("[data-review-staff-check]");
   const fromDate = document.querySelector("[data-review-from]");
   const toDate = document.querySelector("[data-review-to]");
   const feedback = document.querySelector("[data-review-feedback]");
@@ -103,6 +105,8 @@ export async function mountAdminReviews() {
   let listRequestId = 0;
   let productsExpanded = false;
   const pending = new Set();
+  const savingChecks = new Set();
+  const checkErrors = new Map();
 
   function setProductsExpanded(expanded) {
     if (!productsBody || !productsWrap || !productsToggle || !productsToggleIcon || !productsToggleText) return;
@@ -168,7 +172,8 @@ export async function mountAdminReviews() {
         <p class="admin-review-comment">${escapeHTML(review.comment || "(Không có nhận xét)")}</p>
         ${renderImageStrip(review)}
         <p class="admin-review-created">${escapeHTML(formatDate(review.created_at))}</p>
-        <div class="admin-review-actions"><button class="admin-customer-view" type="button" data-review-detail="${escapeHTML(id)}">Xem chi tiết</button><button class="admin-review-action" type="button" data-review-visibility="${visible ? "hide" : "show"}" data-review-id="${escapeHTML(id)}" ${pending.has(id) ? "disabled" : ""}>${pending.has(id) ? "Đang xử lý..." : visible ? "Ẩn đánh giá" : "Hiện đánh giá"}</button></div>
+        <div class="admin-review-actions"><button class="admin-customer-view" type="button" data-review-detail="${escapeHTML(id)}">Xem chi tiết</button><button class="admin-review-action" type="button" data-review-visibility="${visible ? "hide" : "show"}" data-review-id="${escapeHTML(id)}" ${pending.has(id) ? "disabled" : ""}>${pending.has(id) ? "Đang xử lý..." : visible ? "Ẩn đánh giá" : "Hiện đánh giá"}</button>${renderStaffCheck(review, savingChecks.has(id))}</div>
+        ${!review.staff_check && checkErrors.has(id) ? `<p class="admin-review-check-error">${escapeHTML(checkErrors.get(id))}</p>` : ""}
       </article>`;
     }).join("")}</div>`;
     bindImageFallbacks();
@@ -266,7 +271,7 @@ export async function mountAdminReviews() {
         <div><span>Đánh giá</span><strong class="admin-review-rating">${"★".repeat(Math.max(0, Math.min(5, Number(review.rating) || 0)))} <span>${Number(review.rating) || 0}/5 sao</span></strong></div>
         <div><span>Trạng thái</span><strong>${visible ? "Đang hiển thị" : "Đã ẩn"}</strong></div>
         <div><span>Thời gian gửi</span><strong>${escapeHTML(formatDate(review.created_at))}</strong></div>
-      </div><section class="admin-review-detail-comment"><h3>Nội dung</h3><p>${escapeHTML(review.comment || "(Không có nhận xét)")}</p></section><section class="admin-review-detail-media"><h3>Ảnh đính kèm</h3>${renderImageStrip(review, true)}</section>`;
+      </div>${renderStaffCheckDetail(review, formatDate)}<section class="admin-review-detail-comment"><h3>Nội dung</h3><p>${escapeHTML(review.comment || "(Không có nhận xét)")}</p></section><section class="admin-review-detail-media"><h3>Ảnh đính kèm</h3>${renderImageStrip(review, true)}</section>`;
       bindImageFallbacks(detail);
     } catch (error) {
       if (error.status === 401) {
@@ -277,17 +282,21 @@ export async function mountAdminReviews() {
     }
   }
 
-  async function loadReviews() {
+  async function loadReviews(background = false) {
     const requestId = ++listRequestId;
     listController?.abort();
     listController = new AbortController();
-    loading = true;
-    loadError = "";
-    renderReviews();
+    if (!background) {
+      loading = true;
+      loadError = "";
+      renderReviews();
+    }
+    let shouldRender = !background;
     const query = new URLSearchParams({
       page: String(currentPage),
       limit: String(PAGE_SIZE),
       status: visibilityFilter?.value || "all",
+      staff_check: checkFilter.value,
     });
     if (search?.value.trim()) query.set("q", search.value.trim());
     if (productFilter && productFilter.value !== "all") query.set("product_id", productFilter.value);
@@ -305,6 +314,16 @@ export async function mountAdminReviews() {
       if (!Array.isArray(result.data) || !Number.isFinite(Number(result.count))) {
         throw new Error("Không thể tải danh sách đánh giá.");
       }
+      checkFilter.disabled = result.staff_queue_ready !== true;
+      const lastPage = Math.max(1, Math.ceil(Number(result.count) / PAGE_SIZE));
+      if (currentPage > lastPage) {
+        currentPage = lastPage;
+        await loadReviews(background);
+        return;
+      }
+      shouldRender ||= Boolean(loadError) || totalCount !== Number(result.count) ||
+        JSON.stringify(reviews) !== JSON.stringify(result.data);
+      loadError = "";
       reviews = result.data;
       totalCount = Number(result.count);
       if (Number(result.page) !== currentPage) currentPage = Number(result.page) || 1;
@@ -326,15 +345,49 @@ export async function mountAdminReviews() {
         redirectToPortalLogin(true);
         return;
       }
-      loadError = error.message || "Không thể tải danh sách đánh giá.";
-      reviews = [];
-      totalCount = 0;
+      if (!background) {
+        loadError = error.message || "Không thể tải danh sách đánh giá.";
+        reviews = [];
+        totalCount = 0;
+      }
     } finally {
       if (requestId === listRequestId) {
         loading = false;
-        renderReviews();
+        if (shouldRender) renderReviews();
         showFeedback();
       }
+    }
+  }
+
+  async function checkReview(id) {
+    if (savingChecks.has(id)) return;
+    savingChecks.add(id);
+    checkErrors.delete(id);
+    notice = "";
+    renderReviews();
+    try {
+      const check = await markStaffCheck("reviews", id, session.token);
+      reviews = checkFilter.value === "unchecked"
+        ? reviews.filter((item) => String(item.id) !== id)
+        : reviews.map((item) => String(item.id) === id ? { ...item, staff_check: check } : item);
+      notice = `Đã ghi nhận kiểm tra đánh giá #${id}.`;
+      noticeError = false;
+      renderReviews();
+      showFeedback();
+      await loadReviews(!loading);
+    } catch (error) {
+      if (error.status === 401) {
+        redirectToPortalLogin(true);
+        return;
+      }
+      const message = error.message || "Không thể lưu dấu kiểm tra.";
+      checkErrors.set(id, message);
+      notice = message;
+      noticeError = true;
+    } finally {
+      savingChecks.delete(id);
+      renderReviews();
+      showFeedback();
     }
   }
 
@@ -382,7 +435,7 @@ export async function mountAdminReviews() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(reloadFromFirstPage, 300);
   });
-  for (const filter of [productFilter, ratingFilter, visibilityFilter, fromDate, toDate].filter(Boolean)) {
+  for (const filter of [productFilter, ratingFilter, visibilityFilter, checkFilter, fromDate, toDate].filter(Boolean)) {
     filter.addEventListener("change", () => {
       if (fromDate?.value && toDate?.value && fromDate.value > toDate.value) {
         notice = "Ngày bắt đầu không thể sau ngày kết thúc.";
@@ -414,6 +467,11 @@ export async function mountAdminReviews() {
       void loadReviews();
       return;
     }
+    const checkButton = event.target.closest("[data-staff-check-id]");
+    if (checkButton) {
+      void checkReview(checkButton.dataset.staffCheckId);
+      return;
+    }
     const visibilityButton = event.target.closest("[data-review-visibility]");
     if (visibilityButton) {
       void actOnReview(visibilityButton.dataset.reviewId, visibilityButton.dataset.reviewVisibility);
@@ -435,5 +493,8 @@ export async function mountAdminReviews() {
 
   setProductsExpanded(false);
   showFeedback();
+  onStaffQueueRefresh(() => {
+    if (!loading && !pending.size && !savingChecks.size) void loadReviews(true);
+  });
   await Promise.all([loadSummary(), loadProductStatistics(), loadReviews()]);
 }

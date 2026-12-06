@@ -134,20 +134,20 @@
         </div>
       </form>
     </dialog>
-    <dialog class="admin-operation-dialog admin-catalog-dialog" data-variant-dialog>
+    <dialog class="admin-operation-dialog admin-catalog-dialog" data-variant-dialog aria-labelledby="admin-variant-heading">
       <header class="admin-catalog-header">
         <div>
           <span class="admin-eyebrow">PHÂN LOẠI SẢN PHẨM</span>
-          <h2 data-variant-title>Quản lý phân loại</h2>
+          <h2 id="admin-variant-heading" data-variant-title>Quản lý phân loại</h2>
           <p class="admin-catalog-product-name" data-variant-product-name></p>
         </div>
-        <button type="button" data-variant-close aria-label="Đóng quản lý phân loại">×</button>
+        <button type="button" data-variant-close autofocus aria-label="Đóng quản lý phân loại">×</button>
       </header>
       <div class="admin-catalog-body">
         <p data-variant-message role="status" aria-live="polite"></p>
         <section class="admin-catalog-section">
           <div class="admin-catalog-section-heading"><h3>Các phiên bản</h3><span>Tồn kho chỉnh tại trang Quản lý tồn kho</span></div>
-          <div class="admin-products-table-wrap admin-catalog-table-wrap">
+          <div class="admin-products-table-wrap admin-catalog-table-wrap" tabindex="0" role="region" aria-label="Danh sách phiên bản sản phẩm">
             <table class="admin-products-table admin-catalog-table">
               <thead><tr><th>Phân loại</th><th>Ảnh</th><th>Giá bán</th><th>Trạng thái</th><th>SKU</th><th>Thao tác</th></tr></thead>
               <tbody data-variant-rows></tbody>

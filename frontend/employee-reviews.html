@@ -10,7 +10,7 @@
     <title>Kiểm duyệt đánh giá | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="employee-reviews">
-    <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền quản trị...</div>
+    <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền Nhân viên...</div>
     <div id="admin-app" class="admin-app" hidden>
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
@@ -19,7 +19,7 @@
           <section class="admin-page-heading">
             <span>ĐIỀU HÀNH CỬA HÀNG</span>
             <h1>Kiểm duyệt đánh giá</h1>
-            <p>Ẩn hoặc xóa nội dung đánh giá không phù hợp.</p>
+            <p>Đọc nội dung và điều chỉnh trạng thái hiển thị đánh giá.</p>
           </section>
           <div class="products-page-primary">
             <section class="admin-reviews-toolbar" aria-label="Tìm kiếm và lọc đánh giá">
@@ -43,8 +43,14 @@
                   <option value="hidden">Đã ẩn</option>
                 </select>
               </label>
+              <label>Kiểm tra
+                <select data-review-staff-check disabled>
+                  <option value="all">Tất cả</option>
+                  <option value="unchecked">Chưa kiểm tra</option>
+                  <option value="checked">Đã kiểm tra</option>
+                </select>
+              </label>
             </section>
-            <p class="admin-reviews-limit-note">Sử dụng bộ lọc để xem đúng nhóm đánh giá cần kiểm duyệt.</p>
             <p class="admin-reviews-feedback" data-review-feedback role="status" aria-live="polite"></p>
             <div id="admin-reviews-root" aria-live="polite">
               <div class="checkout-loading"><span class="account-loading-spinner"></span><p>Đang tải đánh giá...</p></div>

@@ -1,6 +1,7 @@
 // Khung giao diện quản trị: sidebar, topbar, tài khoản Admin và theme.
 import { escapeHTML } from "../components/product-card.js";
-import { getAvatarUrl } from "../services/api.js";
+import { apiRequest, getAvatarUrl } from "../services/api.js";
+import { startStaffQueueRefresh } from "./staff-queue.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const THEME_KEY = "anh-nguyet-theme";
@@ -9,9 +10,9 @@ const navigationItems = [
   { id: "dashboard", label: "Tổng quan", icon: "./assets/icon_tong_quan.png", href: "admin-dashboard.html" },
   { id: "products", label: "Quản lý sản phẩm", icon: "./assets/icon_quan_ly_san_pham.png", href: "admin-products.html" },
   { id: "categories", label: "Quản lý danh mục", icon: "./assets/icon_quan_ly_danh_muc.png", href: "admin-categories.html" },
-  { id: "orders", label: "Quản lý đơn hàng", icon: "./assets/icon_quan_ly_don_hang.png", href: "admin-orders.html" },
+  { id: "orders", label: "Quản lý đơn hàng", icon: "./assets/icon_quan_ly_don_hang.png", href: "admin-orders.html", queue: "order" },
   { id: "customers", label: "Quản lý khách hàng", icon: "./assets/icon_tai_khoan.png", href: "admin-customers.html" },
-  { id: "reviews", label: "Quản lý đánh giá", icon: "./assets/icon_quan_ly_danh_gia.png", href: "admin-reviews.html" },
+  { id: "reviews", label: "Quản lý đánh giá", icon: "./assets/icon_quan_ly_danh_gia.png", href: "admin-reviews.html", queue: "review" },
   { id: "inventory", label: "Quản lý tồn kho", icon: "./assets/icon_quan_ly_ton_kho.png", href: "admin-inventory.html" },
   { id: "shipping", label: "Cấu hình vận chuyển", icon: "./assets/icon_setting.png", href: "admin-shipping.html" },
   { id: "vouchers", label: "Quản lý Voucher", icon: "./assets/icon_quan_ly_voucher.png", href: "admin-vouchers.html" },
@@ -19,10 +20,10 @@ const navigationItems = [
 
 const employeeNavigationItems = [
   { id: "employee-dashboard", label: "Tổng quan", icon: "./assets/icon_tong_quan.png", href: "employee-dashboard.html" },
-  { id: "employee-orders", label: "Đơn hàng", icon: "./assets/icon_don_hang.png", href: "employee-orders.html" },
+  { id: "employee-orders", label: "Đơn hàng", icon: "./assets/icon_quan_ly_don_hang.png", href: "employee-orders.html", queue: "order" },
   { id: "employee-inventory", label: "Tồn kho", icon: "./assets/icon_quan_ly_ton_kho.png", href: "employee-inventory.html" },
   { id: "employee-customers", label: "Tra cứu khách hàng", icon: "./assets/icon_tai_khoan.png", href: "employee-customers.html" },
-  { id: "employee-reviews", label: "Kiểm duyệt đánh giá", icon: "./assets/icon_quan_ly_danh_gia.png", href: "employee-reviews.html" },
+  { id: "employee-reviews", label: "Kiểm duyệt đánh giá", icon: "./assets/icon_quan_ly_danh_gia.png", href: "employee-reviews.html", queue: "review" },
   { id: "employee-vouchers", label: "Tra cứu Voucher", icon: "./assets/icon_quan_ly_voucher.png", href: "employee-vouchers.html" },
   { id: "employee-account", label: "Tài khoản của tôi", icon: "./assets/icon_tai_khoan.png", href: "employee-account.html" },
 ];
@@ -46,7 +47,7 @@ export function applyAdminTheme() {
   }
 }
 
-export function mountAdminShell(user, activePage, portal = "admin") {
+export function mountAdminShell(user, activePage, portal = "admin", token) {
   applyAdminTheme();
   const sidebar = document.getElementById("admin-sidebar");
   const topbar = document.getElementById("admin-topbar");
@@ -54,6 +55,7 @@ export function mountAdminShell(user, activePage, portal = "admin") {
   if (!sidebar || !topbar || !root) return;
 
   const isEmployeePortal = portal === "employee";
+  const isAccountPage = activePage === "admin-users" || activePage === "employees";
   const fullName = user.full_name || (isEmployeePortal ? "Nhân viên" : "Quản trị viên");
   const items = isEmployeePortal ? employeeNavigationItems : navigationItems;
   const avatarUrl = getAvatarUrl(user.avatar_url);
@@ -67,17 +69,17 @@ export function mountAdminShell(user, activePage, portal = "admin") {
     </a>
     <nav class="admin-nav" aria-label="Điều hướng quản trị">
       ${items
-        .map((item) => `<a class="admin-nav-link" href="${item.href}" ${activePage === item.id ? 'aria-current="page"' : ""}><span class="admin-nav-icon" aria-hidden="true"><img src="${item.icon}" alt="" /></span><span>${item.label}</span></a>`)
+        .map((item) => `<a class="admin-nav-link" href="${item.href}" ${activePage === item.id ? 'aria-current="page"' : ""}><span class="admin-nav-icon" aria-hidden="true"><img src="${item.icon}" alt="" /></span><span class="admin-nav-label">${item.label}</span>${item.queue ? `<span class="admin-nav-count" data-staff-queue-count="${item.queue}" hidden></span>` : ""}</a>`)
         .join("")}
     </nav>
     <div class="admin-sidebar-bottom">
       <div class="admin-sidebar-account" aria-label="Tài khoản ${escapeHTML(fullName)}">
         ${avatarMarkup}
-        <span class="admin-sidebar-account-info"><strong>${escapeHTML(fullName)}</strong><span class="admin-sidebar-account-role">${isEmployeePortal ? "Nhân viên" : "Quản trị viên"}</span><span class="admin-sidebar-account-email">${escapeHTML(user.email || "")}</span></span>
-        ${isEmployeePortal ? "" : `<button class="admin-account-settings" type="button" data-admin-settings-toggle aria-label="Mở menu tài khoản quản trị" aria-expanded="false"><img src="./assets/icon_setting.png" alt="" /></button>
+        <span class="admin-sidebar-account-info"><strong>${escapeHTML(fullName)}</strong><span class="admin-sidebar-account-role">${isEmployeePortal ? "Nhân viên" : "Quản trị viên"}</span><span class="admin-sidebar-account-email" title="${escapeHTML(user.email || "")}">${escapeHTML(user.email || "")}</span></span>
+        ${isEmployeePortal ? "" : `<button class="admin-account-settings${isAccountPage ? " is-current" : ""}" type="button" data-admin-settings-toggle aria-label="Mở menu tài khoản quản trị" aria-expanded="false"><img src="./assets/icon_setting.png" alt="" /></button>
         <div class="admin-account-settings-menu" data-admin-settings-menu hidden>
-          <a href="admin-admins.html"><span>Tài khoản Admin</span></a>
-          <a href="admin-employees.html"><span>Quản lý nhân viên</span></a>
+          <a href="admin-admins.html" ${activePage === "admin-users" ? 'aria-current="page"' : ""}><span>Tài khoản Admin</span></a>
+          <a href="admin-employees.html" ${activePage === "employees" ? 'aria-current="page"' : ""}><span>Quản lý nhân viên</span></a>
           <button type="button" data-admin-logout><img src="./assets/icon_dang_xuat.png" alt="" /><span>Đăng xuất</span></button>
         </div>`}
       </div>
@@ -85,8 +87,40 @@ export function mountAdminShell(user, activePage, portal = "admin") {
       <a class="admin-store-link" href="index.html">← Mở cửa hàng</a>` : ""}
     </div>`;
 
+  if (token && !user.must_change_password) {
+    let countsRequest;
+    const badges = sidebar.querySelectorAll("[data-staff-queue-count]");
+    startStaffQueueRefresh(async () => {
+      countsRequest?.abort();
+      const request = new AbortController();
+      countsRequest = request;
+      try {
+        const result = await apiRequest("/admin/staff-queue/counts", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          signal: request.signal,
+        });
+        if (request.signal.aborted) return;
+        for (const badge of badges) {
+          const count = result.data?.[badge.dataset.staffQueueCount];
+          badge.hidden = !Number.isInteger(count) || count < 0;
+          if (badge.hidden) continue;
+          badge.classList.toggle("is-empty", count === 0);
+          const formatted = count.toLocaleString("vi-VN");
+          badge.textContent = formatted;
+          badge.setAttribute("aria-label", `${formatted} chưa kiểm tra`);
+          badge.title = `${formatted} chưa kiểm tra`;
+        }
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) {
+          for (const badge of badges) badge.hidden = true;
+        }
+      }
+    });
+  }
+
   const pageTitles = {
-    dashboard: "Tổng quan",
+    dashboard: "Tổng quan cửa hàng",
     products: "Quản lý sản phẩm",
     categories: "Quản lý danh mục",
     orders: "Quản lý đơn hàng",

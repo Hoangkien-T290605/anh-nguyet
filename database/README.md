@@ -1,6 +1,6 @@
 # Cơ sở dữ liệu Ánh Nguyệt
 
-DDL cài mới dành cho MySQL 8.4, dùng InnoDB, `utf8mb4` và collation mặc định `utf8mb4_0900_ai_ci`. Schema tiếng Anh tổng hợp cấu trúc backend cần đến migration 021. Có 26 bảng và ledger mới để trống.
+DDL cài mới dành cho MySQL 8.4, dùng InnoDB, `utf8mb4` và collation mặc định `utf8mb4_0900_ai_ci`. Schema tiếng Anh tổng hợp cấu trúc backend cần đến migration 022. Có 27 bảng và ledger mới để trống.
 
 ## Cài mới trên máy nhận
 
@@ -22,6 +22,7 @@ DDL cài mới dành cho MySQL 8.4, dùng InnoDB, `utf8mb4` và collation mặc 
 | Voucher | `vouchers`, `voucher_redemptions` lưu giới hạn, thời hạn UTC và lượt dùng `reserved`, `redeemed`, `released`. |
 | Tồn kho | `inventory_movements` lưu thay đổi tồn, có thể gắn Variant và chi tiết đơn. Backend xác minh giá/tồn và ghi đơn trong transaction. Hủy đơn hoàn tồn theo dòng hàng đã lưu. |
 | Đánh giá | `product_reviews` lưu khách hàng và chế độ hiển thị; 021 thêm `order_id` nullable và `is_sample` mặc định 0. Giữ dữ liệu cũ khi nâng cấp. |
+| Kiểm tra đơn và đánh giá | `staff_queue_checks` lưu dấu đầu tiên theo loại và mã mục, kèm người kiểm tra và thời điểm UTC. Mỗi đơn hoặc đánh giá chưa có dấu thuộc hàng đợi Chưa kiểm tra. |
 | Phân quyền | `users`, `employee_invitations`, `employee_role_history` hỗ trợ Customer/Employee/Admin, trạng thái tài khoản và lịch sử cấp quyền. |
 
 ## Nâng cấp database hiện có
@@ -31,4 +32,5 @@ DDL cài mới dành cho MySQL 8.4, dùng InnoDB, `utf8mb4` và collation mặc 
 - `000`–`002` là lịch sử đơn hàng, giỏ và COD. DDL cài mới lấy phần đánh giá tài khoản của `003` mà không tạo bảng yêu thích cũ.
 - `004`–`008`, `010`, `012`, `014`–`015`, `017`–`021` là nguồn đối chiếu DDL mở rộng. `012` thay thế `009`, tệp có checksum khác giá trị đã ghim.
 - `011` và `013` khởi tạo và điều chỉnh thời hạn voucher lịch sử. `016` backfill Variant cho các sản phẩm cũ. `005`, `008` và `012` cũng có bước điền dữ liệu lịch sử. DDL cài mới chỉ lấy cấu trúc; dữ liệu được chuẩn bị riêng.
-- `020` và `021` hỗ trợ cả tên bảng tiếng Anh và tiếng Việt, kiểm tra cột/index/khóa ngoại trước khi bổ sung. Runner hiện ghim các phiên bản đến `019`; nếu nâng cấp máy đang dùng, xử lý `020` và `021` theo quy trình thủ công được người quản trị duyệt, sau backup và kiểm chứng khôi phục.
+- `020` và `021` hỗ trợ cả tên bảng tiếng Anh và tiếng Việt, kiểm tra cột/index/khóa ngoại trước khi bổ sung. Xử lý hai migration này theo quy trình thủ công được người quản trị duyệt, sau backup và kiểm chứng khôi phục.
+- Chọn `--migration 022` để chạy migration hàng đợi qua runner. Migration chỉ tạo bảng dấu kiểm tra. Ngay sau khi áp dụng và khởi động lại backend, số ban đầu gồm toàn bộ đơn hàng và đánh giá hiện có mà tài khoản được quyền xem.

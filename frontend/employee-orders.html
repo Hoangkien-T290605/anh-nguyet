@@ -10,7 +10,7 @@
     <title>Quản lý đơn hàng | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="employee-orders">
-    <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền quản trị...</div>
+    <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền Nhân viên...</div>
     <div id="admin-app" class="admin-app" hidden>
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
@@ -41,6 +41,13 @@
                   <option value="shipping">Đang giao</option>
                   <option value="completed">Hoàn thành</option>
                   <option value="cancelled">Đã hủy</option>
+                </select>
+              </label>
+              <label>Kiểm tra
+                <select data-order-staff-check disabled>
+                  <option value="all">Tất cả</option>
+                  <option value="unchecked">Chưa kiểm tra</option>
+                  <option value="checked">Đã kiểm tra</option>
                 </select>
               </label>
             </section>

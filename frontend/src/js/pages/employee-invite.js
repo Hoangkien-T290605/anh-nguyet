@@ -1,7 +1,9 @@
 // Trang xử lý lời mời nhân viên thông qua mã mời được cấp.
 import { apiRequest } from "../services/api.js";
+import { applyAdminTheme } from "../admin/shell.js";
 
 export async function mountEmployeeInvitation() {
+  applyAdminTheme();
   const form = document.querySelector("[data-employee-invite-form]");
   const status = document.querySelector("[data-employee-invite-status]");
   const token = new URLSearchParams(window.location.search).get("token") || "";

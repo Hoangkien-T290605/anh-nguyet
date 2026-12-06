@@ -1,4 +1,4 @@
-<!-- Trang cấu hình vận chuyển: khu vực giao hàng và phí theo khu vực. -->
+<!-- Trang cấu hình vận chuyển: danh sách khu vực và hộp thoại thiết lập phí COD. -->
 <!doctype html>
 <html lang="vi">
   <head>
@@ -15,30 +15,63 @@
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
         <header id="admin-topbar" class="admin-topbar"></header>
-        <main id="admin-content" class="admin-content admin-operations-page">
-          <section class="admin-page-heading">
-            <span>VẬN CHUYỂN</span>
-            <h1>Cấu hình vận chuyển</h1>
-            <p>Quản lý khu vực và mức phí COD áp dụng tại Checkout.</p>
-          </section>
-          <section class="admin-operations-card admin-shipping-page">
-            <p data-shipping-message role="status" aria-live="polite">Đang tải cấu hình...</p>
-            <form class="admin-shipping-create" data-shipping-create hidden>
-              <h2>Thêm khu vực</h2>
-              <div>
-                <label>Mã khu vực<input name="region_code" maxlength="32" pattern="[A-Z0-9][A-Z0-9_-]{2,31}" required /></label>
-                <label>Tên khu vực<input name="region_name" maxlength="100" placeholder="Tên khu vực" required /></label>
-                <label>Phí vận chuyển (đồng)<input name="fee" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Chưa cấu hình" /></label>
-              </div>
-              <label class="admin-shipping-active"><input name="is_active" type="checkbox" /> Kích hoạt sau khi tạo (chỉ khi đã nhập phí chính thức)</label>
-              <button class="admin-primary-button" type="submit">Thêm khu vực</button>
-            </form>
-            <div class="admin-shipping-regions" data-shipping-regions aria-live="polite"></div>
-            <p class="admin-operation-note">Chỉ kích hoạt khu vực khi phí vận chuyển chính thức đã được xác nhận. Checkout chỉ dùng các khu vực đang hoạt động và có phí hợp lệ.</p>
+        <main id="admin-content" class="admin-content">
+          <header class="admin-page-heading admin-shipping-heading">
+            <div>
+              <h1>Cấu hình vận chuyển</h1>
+              <p>Quản lý khu vực và phí giao hàng áp dụng cho đơn COD.</p>
+            </div>
+            <button class="admin-primary-button" type="button" data-shipping-add hidden>+ Thêm khu vực</button>
+          </header>
+          <section class="admin-operations-card admin-shipping-page" aria-labelledby="shipping-regions-title">
+            <h2 id="shipping-regions-title">Khu vực giao hàng</h2>
+            <p class="admin-operation-note">Nhập phí giao hàng trước khi kích hoạt khu vực cho đơn COD.</p>
+            <p class="admin-shipping-message" data-shipping-message role="status">Đang tải cấu hình…</p>
+            <div class="admin-products-table-wrap admin-shipping-table-wrap" data-shipping-table tabindex="0" role="region" aria-labelledby="shipping-regions-title" hidden>
+              <table class="admin-products-table admin-shipping-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Khu vực</th>
+                    <th scope="col">Mã khu vực</th>
+                    <th scope="col">Phí vận chuyển</th>
+                    <th scope="col">Trạng thái</th>
+                    <th scope="col">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody data-shipping-regions></tbody>
+              </table>
+            </div>
           </section>
         </main>
       </div>
     </div>
+    <dialog class="admin-operation-dialog admin-shipping-dialog" data-shipping-dialog aria-labelledby="shipping-dialog-title">
+      <form data-shipping-form>
+        <header>
+          <h2 id="shipping-dialog-title" data-shipping-dialog-title>Thêm khu vực</h2>
+          <button type="button" class="admin-product-close" data-shipping-close aria-label="Đóng hộp thoại">×</button>
+        </header>
+        <label>
+          Tên khu vực
+          <input name="region_name" maxlength="100" required autofocus />
+        </label>
+        <label>
+          Mã khu vực
+          <input name="region_code" maxlength="32" pattern="[A-Z0-9][A-Z0-9_\-]{2,31}" aria-describedby="shipping-code-hint" required />
+          <small id="shipping-code-hint">Dùng 3–32 ký tự, gồm chữ in hoa, số, dấu gạch ngang hoặc gạch dưới. Bắt đầu bằng chữ hoặc số.</small>
+        </label>
+        <label>
+          Phí vận chuyển (đồng)
+          <input name="fee" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Chưa cấu hình" />
+        </label>
+        <label class="admin-shipping-active"><input name="is_active" type="checkbox" /> Kích hoạt khu vực</label>
+        <p class="admin-shipping-message is-error" data-shipping-form-error role="alert" hidden></p>
+        <footer>
+          <button type="button" data-shipping-close>Hủy</button>
+          <button class="admin-primary-button" type="submit" data-shipping-save>Lưu khu vực</button>
+        </footer>
+      </form>
+    </dialog>
     <script src="./config.js"></script>
     <script type="module" src="./src/js/admin/main.js"></script>
   </body>

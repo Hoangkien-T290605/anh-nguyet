@@ -1,6 +1,8 @@
 // Trang quản trị đơn hàng: lọc, xem chi tiết, cập nhật trạng thái và hoàn tồn.
 import { apiRequest, getProductImageUrl } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
+import { renderOrderProgress } from "../components/order-progress.js";
+import { markStaffCheck, onStaffQueueRefresh, renderStaffCheck, renderStaffCheckDetail } from "../admin/staff-queue.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const employeePortal = window.location.pathname.split("/").pop().startsWith("employee-");
@@ -15,6 +17,14 @@ const STATUSES = [
   ["cancelled", "Đã hủy"],
 ];
 const STATUS_LABELS = new Map(STATUSES);
+
+// Nhãn hiển thị dùng chung cho Admin và Nhân viên, giữ mã gốc trong dữ liệu.
+const PAYMENT_METHOD_LABELS = new Map([["cod", "Thanh toán khi nhận hàng"]]);
+const PAYMENT_STATUS_LABELS = new Map([
+  ["pending", "Chờ thanh toán"],
+  ["unpaid", "Chưa thanh toán"],
+  ["paid", "Đã thanh toán"],
+]);
 const STATUS_TRANSITIONS = {
   pending_confirmation: ["confirmed", "cancelled"],
   confirmed: ["preparing", "cancelled"],
@@ -80,6 +90,7 @@ export async function mountAdminOrders() {
   const root = document.getElementById("admin-orders-goc");
   const searchInput = document.querySelector("[data-admin-order-search]");
   const statusFilter = document.querySelector("[data-admin-order-filter]");
+  const checkFilter = document.querySelector("[data-order-staff-check]");
   const fromDateFilter = document.querySelector("[data-admin-order-from]");
   const toDateFilter = document.querySelector("[data-admin-order-to]");
   const feedback = document.querySelector("[data-admin-orders-feedback]");
@@ -101,8 +112,11 @@ export async function mountAdminOrders() {
   let currentPage = 1;
   let updateMessage = "";
   let updateError = false;
+  let fetching = false;
+  let orderRevision = 0;
   const pendingStatuses = new Map();
   const saving = new Set();
+  const savingChecks = new Set();
   const updateErrors = new Map();
 
   function showFeedback(text = "", isError = false) {
@@ -115,10 +129,12 @@ export async function mountAdminOrders() {
   function filteredOrders() {
     const query = normalizeText(searchInput.value);
     const selectedStatus = statusFilter.value;
+    const selectedCheck = checkFilter.value;
     const fromDate = fromDateFilter.value;
     const toDate = toDateFilter.value;
     return orders.filter((order) => {
       const matchesStatus = selectedStatus === "all" || order.status === selectedStatus;
+      const matchesCheck = selectedCheck === "all" || Boolean(order.staff_check) === (selectedCheck === "checked");
       const orderDate = localDateKey(order.created_at);
       const matchesDate = (!fromDate || orderDate >= fromDate) && (!toDate || orderDate <= toDate);
       const searchable = [
@@ -128,9 +144,10 @@ export async function mountAdminOrders() {
         order.recipient_name,
         order.recipient_phone,
         order.shipping_address,
+        order.is_simulation ? "Mô phỏng đồ án" : "",
         ...(Array.isArray(order.items) ? order.items.map((item) => item.product_name) : []),
       ].join(" ");
-      return matchesStatus && matchesDate && (!query || normalizeText(searchable).includes(query));
+      return matchesStatus && matchesCheck && matchesDate && (!query || normalizeText(searchable).includes(query));
     });
   }
 
@@ -211,6 +228,7 @@ export async function mountAdminOrders() {
       return;
     }
 
+    const openDetails = new Set([...root.querySelectorAll(".admin-order-details[open]")].map((details) => details.closest("article").id));
     root.innerHTML = `<div class="admin-orders-list">${visibleOrders.map((order) => {
       const id = String(order.id);
       const status = pendingStatuses.get(id) || order.status;
@@ -225,18 +243,23 @@ export async function mountAdminOrders() {
       const statusOptions = STATUSES.filter(([value]) => allowedStatuses.includes(value)).map(([value, label]) => `<option value="${value}" ${status === value ? "selected" : ""}>${label}</option>`).join("");
       const discountAmount = Number(order.discount_amount) || 0;
       return `<article class="admin-orders-card" id="admin-order-${escapeHTML(id)}">
-        <div class="admin-orders-heading"><div><span class="account-order-label">MÃ ĐƠN</span><strong>#${escapeHTML(id)}</strong></div><span class="account-order-status">${customer}</span></div>
+        <div class="admin-orders-heading">
+          <div><span class="account-order-label">MÃ ĐƠN</span><strong>#${escapeHTML(id)}</strong></div>
+          <span class="account-order-status">${escapeHTML(statusLabel)}${order.is_simulation ? " · Mô phỏng" : ""}</span>
+          <div class="admin-order-heading-total"><span class="account-order-label">TỔNG TIỀN</span><strong>${formatCurrency(order.total_amount)}</strong></div>
+        </div>
         <div class="admin-orders-grid">
           <div><span>Người nhận</span><strong>${escapeHTML(order.recipient_name || "—")}</strong></div>
           <div><span>Số điện thoại</span><strong>${escapeHTML(order.recipient_phone || "—")}</strong></div>
           <div><span>Ngày đặt</span><strong>${escapeHTML(formatDate(order.created_at))}</strong></div>
-          <div><span>Trạng thái hiện tại</span><strong>${escapeHTML(statusLabel)}</strong></div>
-          <div><span>Phương thức</span><strong>${escapeHTML(order.payment_method || "—")}</strong></div>
-          <div><span>Thanh toán</span><strong>${escapeHTML(order.payment_status || "—")}</strong></div>
+          <div><span>Khách hàng</span><strong>${customer}</strong></div>
+          <div><span>Phương thức</span><strong>${PAYMENT_METHOD_LABELS.get(order.payment_method) ?? (order.payment_method ? "Phương thức khác" : "—")}</strong></div>
+          <div><span>Thanh toán</span><strong>${PAYMENT_STATUS_LABELS.get(order.payment_status) ?? (order.payment_status ? "Không xác định" : "—")}</strong></div>
         </div>
         <p class="admin-orders-address-detail"><strong>Địa chỉ nhận:</strong> ${escapeHTML(order.shipping_address || "—")}</p>
-        <div class="admin-order-totals"><span>Tạm tính <strong>${formatCurrency(order.subtotal)}</strong></span>${discountAmount > 0 ? `<span>Voucher ${escapeHTML(order.voucher_code || "")} <strong>−${formatCurrency(discountAmount)}</strong></span>` : ""}<span>Phí vận chuyển <strong>${shippingFee}</strong></span><span>Tổng đơn <strong>${formatCurrency(order.total_amount)}</strong></span></div>
-        <details class="admin-order-details"><summary>Chi tiết ${Array.isArray(order.items) ? order.items.length : 0} sản phẩm</summary>${renderItems(order.items)}</details>
+        <div class="admin-order-totals"><span>Tạm tính <strong>${formatCurrency(order.subtotal)}</strong></span>${discountAmount > 0 ? `<span>Voucher ${escapeHTML(order.voucher_code || "")} <strong>−${formatCurrency(discountAmount)}</strong></span>` : ""}<span>Phí vận chuyển <strong>${shippingFee}</strong></span></div>
+        <details class="admin-order-details" ${openDetails.has(`admin-order-${id}`) ? "open" : ""}><summary>Chi tiết đơn hàng · ${Array.isArray(order.items) ? order.items.length : 0} sản phẩm</summary>${renderStaffCheckDetail(order, formatDate)}${order.is_simulation ? renderOrderProgress(order) : ""}${renderItems(order.items)}</details>
+        <div class="admin-staff-check-actions">${renderStaffCheck(order, savingChecks.has(id))}</div>
         ${updateErrors.has(id) ? `<p class="admin-order-update-error" role="alert">${escapeHTML(updateErrors.get(id))}</p>` : ""}
         <div class="admin-orders-actions"><label>Trạng thái mới<select data-order-status="${escapeHTML(id)}">${statusOptions}</select></label><button class="account-primary-button" type="button" data-save-order-status="${escapeHTML(id)}" ${saving.has(id) ? "disabled" : ""}>${saving.has(id) ? "Đang lưu..." : "Cập nhật trạng thái"}</button></div>
       </article>`;
@@ -246,14 +269,22 @@ export async function mountAdminOrders() {
     showFeedback(updateMessage, updateError);
   }
 
-  async function loadOrders() {
-    loading = true;
-    loadError = "";
-    renderOrders();
+  async function loadOrders(background = false) {
+    if (fetching || saving.size || savingChecks.size) return;
+    fetching = true;
+    const revision = orderRevision;
+    const initialLoad = !background || Boolean(loadError);
+    if (initialLoad) {
+      loading = true;
+      loadError = "";
+      renderOrders();
+    }
+    let shouldRender = initialLoad;
     try {
       const allOrders = [];
       let page = 1;
       let total = null;
+      let queueReady = false;
       do {
         const result = await apiRequest(`/admin/orders?limit=50&page=${page}`, {
           headers: { Authorization: `Bearer ${auth.token}` },
@@ -263,22 +294,27 @@ export async function mountAdminOrders() {
           throw new Error("Không thể tải danh sách đơn hàng.");
         }
         allOrders.push(...pageOrders);
+        queueReady = result.staff_queue_ready === true;
         total = Number.isFinite(Number(result.count)) ? Number(result.count) : null;
         if (!pageOrders.length || total === null || allOrders.length >= total) break;
         page += 1;
       } while (page <= 1000);
+      if (revision !== orderRevision || saving.size || savingChecks.size) return;
+      checkFilter.disabled = !queueReady;
+      if (!queueReady) checkFilter.value = "all";
+      shouldRender ||= JSON.stringify(orders) !== JSON.stringify(allOrders);
       orders = allOrders;
-      currentPage = 1;
     } catch (requestError) {
       if (requestError.status === 401) {
         redirectToPortalLogin(true);
         return;
       }
-      loadError = requestError.message || "Không thể tải danh sách đơn hàng.";
+      if (initialLoad) loadError = requestError.message || "Không thể tải danh sách đơn hàng.";
     } finally {
+      fetching = false;
       loading = false;
-      renderOrders();
-      if (requestedOrderId) {
+      if (shouldRender) renderOrders();
+      if (initialLoad && requestedOrderId) {
         document.getElementById(`admin-order-${requestedOrderId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     }
@@ -288,10 +324,12 @@ export async function mountAdminOrders() {
     currentPage = 1;
     renderOrders();
   });
-  statusFilter.addEventListener("change", () => {
-    currentPage = 1;
-    renderOrders();
-  });
+  for (const filter of [statusFilter, checkFilter]) {
+    filter.addEventListener("change", () => {
+      currentPage = 1;
+      renderOrders();
+    });
+  }
   for (const dateFilter of [fromDateFilter, toDateFilter]) {
     dateFilter.addEventListener("change", () => {
       if (fromDateFilter.value && toDateFilter.value && fromDateFilter.value > toDateFilter.value) {
@@ -315,6 +353,34 @@ export async function mountAdminOrders() {
   root.addEventListener("click", async (event) => {
     if (event.target.closest("[data-admin-retry]")) {
       await loadOrders();
+      return;
+    }
+    const checkButton = event.target.closest("[data-staff-check-id]");
+    if (checkButton) {
+      const id = checkButton.dataset.staffCheckId;
+      if (savingChecks.has(id)) return;
+      savingChecks.add(id);
+      updateErrors.delete(id);
+      updateMessage = "";
+      renderOrders();
+      try {
+        const check = await markStaffCheck("orders", id, auth.token);
+        orderRevision += 1;
+        orders = orders.map((item) => String(item.id) === id ? { ...item, staff_check: check } : item);
+        updateMessage = `Đã ghi nhận kiểm tra đơn #${id}.`;
+        updateError = false;
+      } catch (error) {
+        if (error.status === 401) {
+          redirectToPortalLogin(true);
+          return;
+        }
+        updateErrors.set(id, error.message || "Không thể lưu dấu kiểm tra.");
+        updateMessage = `Không lưu được dấu kiểm tra đơn #${id}.`;
+        updateError = true;
+      } finally {
+        savingChecks.delete(id);
+        renderOrders();
+      }
       return;
     }
     const button = event.target.closest("[data-save-order-status]");
@@ -347,6 +413,7 @@ export async function mountAdminOrders() {
       if (!result.data || String(result.data.id) !== id) {
         throw new Error("Không thể xác nhận thay đổi trạng thái đơn hàng.");
       }
+      orderRevision += 1;
       orders = orders.map((item) => String(item.id) === id ? { ...item, ...result.data } : item);
       pendingStatuses.delete(id);
       updateMessage = `Đã cập nhật trạng thái đơn #${id}.`;
@@ -365,13 +432,6 @@ export async function mountAdminOrders() {
     }
   });
 
+  onStaffQueueRefresh(() => void loadOrders(true));
   await loadOrders();
-
-  const pollingTimer = window.setInterval(() => {
-    if (!document.hidden) void loadOrders();
-  }, 15000);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void loadOrders();
-  });
-  window.addEventListener("beforeunload", () => window.clearInterval(pollingTimer), { once: true });
 }

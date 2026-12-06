@@ -4,6 +4,7 @@ import {
   getAvatarUrl,
   getProductImageUrl,
 } from "../services/api.js";
+import { formatOrderDate, renderOrderProgress, renderOrderStatus } from "../components/order-progress.js";
 
 const {
   divIcon,
@@ -58,15 +59,6 @@ function getInitials(name = "") {
     : (words[0] || "AN").slice(0, 2).toUpperCase();
 }
 
-const ORDER_STATUS_LABELS = {
-  pending_confirmation: "Chờ xác nhận",
-  confirmed: "Đã xác nhận",
-  preparing: "Đang chuẩn bị",
-  shipping: "Đang giao",
-  completed: "Hoàn thành",
-  cancelled: "Đã hủy",
-};
-
 // Định dạng tổng tiền đơn hàng theo tiền tệ Việt Nam.
 function formatCurrency(value) {
   const amount = Number(value);
@@ -77,22 +69,6 @@ function formatCurrency(value) {
         maximumFractionDigits: 0,
       }).format(amount)
     : "—";
-}
-
-// Định dạng thời điểm tạo đơn theo ngôn ngữ Việt Nam.
-function formatOrderDate(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "—"
-    : new Intl.DateTimeFormat("vi-VN", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(date);
-}
-
-// Chuyển mã trạng thái Backend thành nhãn giao diện tiếng Việt.
-function getOrderStatus(status) {
-  return ORDER_STATUS_LABELS[status] || "Đang cập nhật";
 }
 
 // Gửi yêu cầu có JWT và giữ thông tin trạng thái lỗi cho trang tài khoản.
@@ -509,14 +485,13 @@ export async function mountAccount() {
         .map((order) => {
           const id = String(order.id);
           const isOpen = selectedOrderId === id;
-          const statusClass = Object.hasOwn(ORDER_STATUS_LABELS, order.status)
-            ? order.status
-            : "unknown";
+          const detail = isOpen ? selectedOrder : null;
           return `<article class="account-order-card">
           <div class="account-order-card-heading">
             <div><span class="account-order-label">MÃ ĐƠN HÀNG</span><strong>#${escapeHTML(id)}</strong></div>
-            <span class="account-order-status account-order-status-${escapeHTML(statusClass)}">${escapeHTML(getOrderStatus(order.status))}</span>
+            ${renderOrderStatus(order.status, order.is_simulation)}
           </div>
+          ${detail ? renderOrderProgress({ ...detail, status: order.status }) : ""}
           <div class="account-order-card-sub"><span>Ngày đặt</span><strong>${escapeHTML(formatOrderDate(order.created_at))}</strong></div>
           <div class="account-order-card-tong"><span>Tổng tiền</span><strong>${escapeHTML(formatCurrency(order.total_amount))}</strong></div>
           <button class="account-order-detail-button" type="button" data-order-detail="${escapeHTML(id)}" aria-expanded="${isOpen}" ${orderDetailLoading ? "disabled" : ""}>${isOpen && selectedOrder ? "Đóng chi tiết" : isOpen && orderDetailLoading ? "Đang tải..." : isOpen && orderDetailError ? "Thử lại chi tiết" : "Xem chi tiết"}</button>
@@ -724,6 +699,10 @@ export async function mountAccount() {
         if (!result.data)
           throw new Error("Không thể tải chi tiết đơn hàng.");
         selectedOrder = result.data;
+        // Đồng bộ nhãn và tiến trình ngay khi chi tiết trả về trạng thái mới hơn danh sách.
+        orders = orders.map((order) => String(order.id) === orderId
+          ? { ...order, status: selectedOrder.status }
+          : order);
       } catch (error) {
         if (error.status !== 401)
           orderDetailError =

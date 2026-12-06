@@ -67,7 +67,8 @@ test("auth and order source preserve tab isolation and account ownership checks"
   }
   assert.match(serverSource, /WHERE id = \? AND customer_id = \?/);
   assert.match(serverSource, /SELECT COUNT\(\*\) AS total FROM orders WHERE customer_id = \?/);
-  assert.match(serverSource, /FROM orders\$\{where\}/);
+  assert.match(serverSource, /app\.get\(\s*"\/api\/admin\/orders",\s*xacThucToken,\s*yeuCauQuyenNhanVien,/);
+  assert.match(serverSource, /SELECT COUNT\(\*\) AS total FROM orders o\$\{staffCheckCondition \? checkJoin : ""\}\$\{where\}/);
 });
 
 test("checkout exposes address form, map and has no prohibited guidance", () => {
