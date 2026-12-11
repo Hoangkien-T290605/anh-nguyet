@@ -47,6 +47,7 @@ const tableColumns = {
   user_favorites: ["product_id"],
 };
 
+// Tạo kết nối MySQL giả để theo dõi các truy vấn và kết quả giao dịch xóa sản phẩm.
 function makePool({
   references = {},
   missingColumn = null,

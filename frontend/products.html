@@ -1,5 +1,4 @@
-<!-- Trang danh sách sản phẩm với vùng tìm kiếm, lọc và hiển thị kết quả. -->
-<!-- Danh sách sản phẩm: tìm kiếm, bộ lọc danh mục/gía và thẻ sản phẩm. -->
+<!-- Danh sách sản phẩm với tìm kiếm, bộ lọc danh mục và giá, cùng lưới kết quả. -->
 <!doctype html>
 <html lang="vi">
   <head>
@@ -11,9 +10,11 @@
   </head>
   <body data-page="products">
     <div class="site-shell">
+      <!-- Đầu trang dùng chung do JavaScript nạp, gồm điều hướng và tình trạng phiên. -->
       <div id="site-header"></div>
       <div id="page-content">
         <div class="products-page">
+          <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
           <main class="products-page-primary">
             <div class="products-page-breadcrumb">
               <a href="index.html">TRANG CHỦ</a><span>/</span
@@ -221,7 +222,7 @@
                         name="gia-pham-vi"
                         data-price-item="under-50000"
                       /><span class="custom-button-select"></span
-                      ><span>Dưới 50.000đ</span></label
+                      ><span>Dưới 50.000&nbsp;₫</span></label
                     >
                     <label class="price-option"
                       ><input
@@ -229,7 +230,7 @@
                         name="gia-pham-vi"
                         data-price-item="50000-99000"
                       /><span class="custom-button-select"></span
-                      ><span>50.000đ – 99.000đ</span></label
+                      ><span>50.000&nbsp;₫ – 99.000&nbsp;₫</span></label
                     >
                     <label class="price-option"
                       ><input
@@ -237,7 +238,7 @@
                         name="gia-pham-vi"
                         data-price-item="100000-149000"
                       /><span class="custom-button-select"></span
-                      ><span>100.000đ – 149.000đ</span></label
+                      ><span>100.000&nbsp;₫ – 149.000&nbsp;₫</span></label
                     >
                     <label class="price-option"
                       ><input
@@ -245,7 +246,7 @@
                         name="gia-pham-vi"
                         data-price-item="150000-up"
                       /><span class="custom-button-select"></span
-                      ><span>150.000đ</span></label
+                      ><span>150.000&nbsp;₫</span></label
                     >
                   </div>
                   <button
@@ -311,6 +312,7 @@
           </main>
         </div>
       </div>
+      <!-- Vùng JavaScript dựng chân trang dùng chung của cửa hàng. -->
       <div id="footer-container"></div>
     </div>
     <div

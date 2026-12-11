@@ -4,6 +4,10 @@ USE `anh_nguyet`;
 -- Danh sách bảng.
 SHOW FULL TABLES WHERE Table_type = 'BASE TABLE';
 
+SELECT version, name, checksum, applied_at
+FROM schema_migrations
+ORDER BY version;
+
 -- Số lượng dữ liệu tổng quát, không trả thông tin cá nhân.
 SELECT
   (SELECT COUNT(*) FROM products) AS product_count,

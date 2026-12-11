@@ -1,7 +1,9 @@
+// Kiểm thử giới hạn theo khóa, cửa sổ thời gian và sức chứa bộ nhớ.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createRateLimiter } = require("../auth-rate-limit");
 
+// Mô phỏng một yêu cầu để quan sát quyết định của middleware giới hạn tần suất.
 function send(middleware, ip) {
   let proceeded = false;
   let statusCode = 200;
@@ -73,3 +75,4 @@ test("rate limiter bounds per-process key storage", () => {
   assert.equal(send(limiter, "192.0.2.1").proceeded, true);
   assert.equal(send(limiter, "192.0.2.2").statusCode, 503);
 });
+// Kiểm thử giới hạn xác thực theo nguồn và giới hạn bộ nhớ.

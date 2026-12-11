@@ -287,6 +287,7 @@
   }
 }
 
+/* Biến màu và giá trị nền dùng chung của cửa hàng. */
 :root {
   color: var(--text,#30243b);
   background: var(--background,#f2edf7);
@@ -546,6 +547,7 @@ select {
   background: #dc465a14
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=1150px) {
   .account-button-open {
     gap: 6px
@@ -560,6 +562,7 @@ select {
   }
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=760px) {
   .account-button-open {
     gap: 5px
@@ -573,13 +576,19 @@ select {
     height: 29px;
     font-size: 11px
   }
-  .account-menu {
+  /* Neo menu vào Header trên mobile để không bị cắt ở mép trái khi cuộn. */
+  .site-header .account-dropdown-list {
+    position: static
+  }
+  .site-header .account-menu {
     width: 225px;
     top: calc(100% + 10px);
-    right: -45px
+    right: auto;
+    left: 8px
   }
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=380px) {
   .account-button-open-name {
     max-width: 55px;
@@ -588,9 +597,6 @@ select {
   .account-avatar {
     width: 27px;
     height: 27px
-  }
-  .account-menu {
-    right: -35px
   }
 }
 
@@ -604,6 +610,7 @@ select {
   margin-top: auto
 }
 
+/* Chân trang và liên kết hỗ trợ của cửa hàng. */
 .site-footer {
   box-sizing: border-box;
   color: #f8f2ff;
@@ -773,6 +780,7 @@ select {
   transition: background .2s
 }
 
+/* Điều chỉnh bố cục chân trang theo chiều rộng màn hình. */
 @media (width<=1100px) {
   .site-footer {
     grid-template-columns: repeat(3,minmax(0,1fr));
@@ -780,6 +788,7 @@ select {
   }
 }
 
+/* Điều chỉnh bố cục chân trang theo chiều rộng màn hình. */
 @media (width<=700px) {
   .site-footer {
     grid-template-columns: repeat(2,minmax(0,1fr));
@@ -792,6 +801,7 @@ select {
   }
 }
 
+/* Điều chỉnh bố cục chân trang theo chiều rộng màn hình. */
 @media (width<=420px) {
   .site-footer {
     grid-template-columns: 1fr;
@@ -826,7 +836,7 @@ select {
 
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: 100px
+  scroll-padding-top: calc(var(--store-header-height, 82px) + 18px)
 }
 
 body {
@@ -884,9 +894,21 @@ input:focus-visible {
   padding-bottom: 0
 }
 
+/* Đo phần nền tràn mép theo chiều rộng nội dung, đã trừ thanh cuộn dọc. */
+body:has(> .site-shell) {
+  container-type: inline-size;
+}
+
+/* Cắt phần tràn ngang mà không tạo vùng cuộn riêng chặn Header sticky. */
+body:where(:has(> .site-shell > #site-header)) {
+  overflow-x: clip;
+}
+
+/* Đầu trang, thanh điều hướng, tìm kiếm và các điều khiển tài khoản. */
 .site-header {
   z-index: 50;
   width: 100vw;
+  width: 100cqw;
   min-height: 82px;
   color: var(--text);
   border: 0;
@@ -898,10 +920,15 @@ input:focus-visible {
   align-items: center;
   gap: 28px;
   margin-left: calc(50% - 50vw);
+  margin-left: calc(50% - 50cqw);
   padding: 12px max(32px,50% - 720px);
   display: flex;
   position: sticky;
-  top: 0;
+  top: 0
+}
+
+/* Chỉ đổ bóng khi nội dung đã cuộn qua mép trên màn hình. */
+.site-header.is-scrolled {
   box-shadow: 0 4px 18px #462d5f12
 }
 
@@ -923,6 +950,17 @@ input:focus-visible {
   align-items: center;
   gap: clamp(14px,2vw,28px);
   display: flex
+}
+
+/* Dành thêm chỗ cho mục tra cứu công khai trong cùng hàng với tìm kiếm. */
+@media (width > 950px) {
+  .site-header:has([data-guest-order-lookup]:not([hidden])) .primary-navigation {
+    gap: clamp(10px, 1.3vw, 22px);
+  }
+
+  .site-header:has([data-guest-order-lookup]:not([hidden])) .search-box {
+    flex: 0 1 205px;
+  }
 }
 
 .nav-link {
@@ -1221,6 +1259,7 @@ input:focus-visible {
   margin-top: 65px
 }
 
+/* Lưới thẻ sản phẩm và khoảng cách giữa các kết quả tìm kiếm. */
 .product-grid {
   grid-template-columns: repeat(4,minmax(0,1fr));
   align-items: stretch;
@@ -1469,8 +1508,10 @@ input:focus-visible {
   align-items: start;
   gap: 30px;
   width: 100vw;
+  width: 100cqw;
   margin-top: 44px;
   margin-left: calc(50% - 50vw);
+  margin-left: calc(50% - 50cqw);
   padding: 45px max(36px,50% - 720px) 32px;
   display: grid
 }
@@ -1681,6 +1722,7 @@ input:focus-visible {
   }
 }
 
+/* Điều chỉnh bố cục đầu trang theo chiều rộng màn hình. */
 @media (width>=761px) and (width<=950px) {
   .site-header {
     flex-wrap: wrap;
@@ -2044,6 +2086,7 @@ button {
   max-width: 100%
 }
 
+/* Giảm chuyển động theo cài đặt trợ năng của thiết bị. */
 @media (prefers-reduced-motion:reduce) {
   *,
   :before,
@@ -2152,7 +2195,7 @@ button {
   min-width: 0;
   padding: 22px 19px;
   position: sticky;
-  top: 105px;
+  top: calc(var(--store-header-height, 82px) + 23px);
   box-shadow: 0 5px 20px #462d5f0f
 }
 
@@ -2659,6 +2702,7 @@ button {
   background: var(--primary-dark)
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (width<=1150px) {
   .products-page-layout {
     grid-template-columns: 220px minmax(0,1fr);
@@ -2682,6 +2726,7 @@ button {
   }
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (width<=950px) {
   .products-page-layout {
     grid-template-columns: 200px minmax(0,1fr);
@@ -2707,6 +2752,7 @@ button {
   }
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (width<=760px) {
   .products-page-primary {
     padding-top: 15px
@@ -2811,6 +2857,7 @@ button {
   }
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (width<=380px) {
   .products-page-heading-section {
     padding: 14px 9px
@@ -2829,6 +2876,7 @@ button {
   }
 }
 
+/* Bố cục ảnh sản phẩm, lựa chọn Variant và thông tin chi tiết. */
 .product-detail-page {
   background: var(--background);
   min-height: 100vh;
@@ -3461,16 +3509,6 @@ button {
   display: flex
 }
 
-.detail-review-sample-badge {
-  padding: 3px 7px;
-  color: #66507a;
-  background: #f0eaf5;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap
-}
-
 .detail-rating-heading time {
   color: #a097aa;
   font-size: 11px
@@ -3652,6 +3690,7 @@ button {
   box-shadow: 0 8px 24px #40285a24
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (width<=950px) {
   .product-detail-content {
     gap: 25px;
@@ -3662,6 +3701,7 @@ button {
   }
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (width<=760px) {
   .product-detail-content {
     grid-template-columns: 1fr;
@@ -3677,6 +3717,7 @@ button {
   }
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (width<=520px) {
   .product-detail-primary {
     width: calc(100% - 24px);
@@ -4174,7 +4215,7 @@ button {
   border-radius: 12px;
   padding: 28px 25px;
   position: sticky;
-  top: 25px;
+  top: calc(var(--store-header-height, 0px) + 25px);
   box-shadow: 0 5px 20px #462d5f12
 }
 
@@ -4250,6 +4291,7 @@ button {
   line-height: 1.7
 }
 
+/* Điều chỉnh bố cục giỏ hàng theo chiều rộng màn hình. */
 @media (width<=1000px) {
   .cart-content {
     grid-template-columns: 1fr
@@ -4259,6 +4301,7 @@ button {
   }
 }
 
+/* Điều chỉnh bố cục giỏ hàng theo chiều rộng màn hình. */
 @media (width<=650px) {
   .cart-primary {
     width: calc(100% - 28px);
@@ -4359,6 +4402,7 @@ html[data-theme="dark"] .cart-empty-icon {
   background: radial-gradient(circle at 32% 25%, #44384f, #30263b 82%)
 }
 
+/* Bố cục và biểu mẫu xác thực, đăng ký và khôi phục mật khẩu. */
 .auth-page {
   background: radial-gradient(circle at 15% 15%,#b797da33,#0000 32%),radial-gradient(circle at 85% 85%,#9062c524,#0000 30%),#f2edf7;
   justify-content: center;
@@ -4554,6 +4598,49 @@ html[data-theme="dark"] .cart-empty-icon {
   text-decoration: underline
 }
 
+/* Liên kết khôi phục dùng chung cho ba cổng đăng nhập và trang nhập OTP. */
+.auth-recovery-link {
+  justify-self: end;
+  width: fit-content;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7041a6;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+html[data-theme="dark"] .auth-recovery-link {
+  color: #d8b5ff;
+}
+
+.auth-recovery [hidden] {
+  display: none;
+}
+
+.auth-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.auth-recovery-actions .auth-recovery-link {
+  margin-inline-start: 0;
+}
+
+.auth-recovery-link:disabled {
+  cursor: default;
+  opacity: 0.75;
+  text-decoration: none;
+}
+
 .auth-back-home {
   color: #786d83;
   width: fit-content;
@@ -4568,6 +4655,7 @@ html[data-theme="dark"] .cart-empty-icon {
   color: #7041a6
 }
 
+/* Điều chỉnh bố cục biểu mẫu xác thực theo chiều rộng màn hình. */
 @media (width<=520px) {
   .auth-page {
     padding: 22px 14px
@@ -5596,6 +5684,7 @@ html[data-theme="dark"] .cart-empty-icon {
   margin: 12px auto 17px
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=950px) {
   .account-wrapper {
     grid-template-columns: 220px minmax(0,1fr);
@@ -5623,6 +5712,7 @@ html[data-theme="dark"] .cart-empty-icon {
   }
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=680px) {
   .account-page {
     padding: 22px 13px 45px
@@ -5776,6 +5866,7 @@ html[data-theme="dark"] .cart-empty-icon {
   }
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=380px) {
   .account-content {
     padding: 19px 13px
@@ -6495,6 +6586,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   left: 0
 }
 
+/* Quy tắc in giữ nội dung chính và ẩn điều khiển chỉ dùng trên màn hình. */
 @media print {
   .leaflet-control {
     -webkit-print-color-adjust: exact;
@@ -6572,6 +6664,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   display: none!important
 }
 
+/* Màu nền, chữ và đường viền của cửa hàng trong chế độ tối. */
 html[data-theme=dark] {
   --lightningcss-light: ;
   --lightningcss-dark: initial;
@@ -6913,6 +7006,40 @@ html[data-theme=dark] .account-avatar-frame {
   width: min(100%,220px)
 }
 
+.account-order-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.order-payment-status {
+  justify-self: start;
+  width: fit-content;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #fff1de;
+  color: #794907;
+  font-weight: 600;
+}
+
+.order-payment-status.is-paid {
+  background: #e3f4e8;
+  color: #18643b;
+}
+
+html[data-theme="dark"] .order-payment-status {
+  background: #50371e;
+  color: #ffdfb4;
+}
+
+html[data-theme="dark"] .order-payment-status.is-paid {
+  background: #1b4430;
+  color: #b9f0cc;
+}
+
 .account-order-filter select:disabled {
   opacity: .65;
   cursor: not-allowed
@@ -7006,6 +7133,7 @@ html[data-theme=dark] .account-navigation button.account-menu-heading {
   color: var(--text)
 }
 
+/* Bố cục thanh toán COD, địa chỉ giao hàng và tóm tắt đơn. */
 .checkout-page {
   background: var(--background);
   min-height: 70vh;
@@ -7353,7 +7481,7 @@ html[data-theme=dark] .account-navigation button.account-menu-heading {
 
 .checkout-summary {
   position: sticky;
-  top: 24px
+  top: calc(var(--store-header-height, 0px) + 24px)
 }
 
 .checkout-summary h2 {
@@ -7536,6 +7664,7 @@ html[data-theme=dark] .checkout-confirm p {
   color: #c5dec9
 }
 
+/* Điều chỉnh bố cục thanh toán theo chiều rộng màn hình. */
 @media (width<=900px) {
   .checkout-layout {
     grid-template-columns: minmax(0,1fr)
@@ -7545,6 +7674,7 @@ html[data-theme=dark] .checkout-confirm p {
   }
 }
 
+/* Điều chỉnh bố cục thanh toán theo chiều rộng màn hình. */
 @media (width<=600px) {
   .checkout-primary {
     width: calc(100vw - 28px);
@@ -7588,6 +7718,7 @@ html[data-theme=dark] .checkout-confirm p {
   }
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=760px) {
   .account-mobile-all-card {
     gap: 8px;
@@ -7640,6 +7771,7 @@ html[data-theme=dark] .checkout-confirm p {
   }
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (width<=480px) {
   .account-address-detail-form {
     padding: 16px
@@ -7663,6 +7795,7 @@ html[data-theme=dark] .checkout-confirm p {
   }
 }
 
+/* Điều chỉnh bố cục chân trang theo chiều rộng màn hình. */
 @media (width<=380px) {
   .site-footer {
     padding-left: 20px;
@@ -8017,6 +8150,7 @@ html[data-theme=dark] .checkout-confirm p {
   font-size: 14px;
 }
 
+
 .account-order-detail-error {
   color: #a54956;
   background: #fff7f8;
@@ -8052,6 +8186,7 @@ html[data-theme="dark"] .account-order-detail-error {
   border-color: #875360;
 }
 
+/* Điều chỉnh bố cục tài khoản theo chiều rộng màn hình. */
 @media (max-width: 600px) {
   .account-order-card {
     padding: 15px;
@@ -8164,6 +8299,11 @@ html[data-theme="dark"] .account-order-detail-error {
   font-size: 15px;
 }
 
+.checkout-success-copy {
+  margin-top: 10px;
+  max-width: 100%;
+}
+
 .checkout-success-frame {
   display: grid;
   gap: 8px;
@@ -8258,6 +8398,23 @@ html[data-theme="dark"] .account-order-detail-error {
 .order-lookup-sub strong {
   color: var(--primary);
   text-align: right;
+}
+
+.order-lookup-totals {
+  margin: 18px 0 0;
+  padding-top: 3px;
+  border-top: 1px solid var(--border);
+}
+
+.order-lookup-totals dt,
+.order-lookup-totals dd {
+  margin: 0;
+}
+
+.order-lookup-totals .order-lookup-total {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-weight: 700;
 }
 
 .order-lookup-form .checkout-button {
@@ -8383,6 +8540,7 @@ html[data-theme="dark"] .order-lookup-result h2 {
   color: var(--text);
 }
 
+/* Điều chỉnh bố cục thanh toán theo chiều rộng màn hình. */
 @media (max-width: 600px) {
   .checkout-order-success {
     padding: 22px 15px;
@@ -8806,6 +8964,7 @@ html[data-theme="dark"] .checkout-voucher-list-toggle { color: var(--text-primar
 html[data-theme="dark"] .checkout-voucher-list-toggle small { color: var(--text-secondary, #bcb1c8); }
 html[data-theme="dark"] .checkout-voucher-available article { border-color: var(--border, #48404f); }
 
+/* Điều chỉnh bố cục thanh toán theo chiều rộng màn hình. */
 @media (max-width: 420px) {
   .checkout-voucher-button { width: 100%; }
   .checkout-voucher-list { max-height: 250px; }
@@ -8895,6 +9054,7 @@ html[data-theme="dark"] .checkout-voucher-available article { border-color: var(
 .product-image-zoom-previous { grid-column: 1; grid-row: 1; }
 .product-image-zoom-next { grid-column: 3; grid-row: 1; }
 .product-image-zoom-nav[hidden] { display: none; }
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (max-width: 600px) {
   .product-image-zoom-dialog {
     width: 100vw;
@@ -8930,7 +9090,8 @@ html[data-theme="dark"] .checkout-voucher-available article { border-color: var(
 .combo-empty { padding: 44px 20px; border: 1px solid #e8e1ed; border-radius: 16px; text-align: center; }
 .combo-breadcrumb { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 26px; color: #766e7d; font-size: 13px; }
 .combo-detail { display: grid; grid-template-columns: minmax(260px, .8fr) minmax(0, 1.2fr); gap: 38px; align-items: start; }
-.combo-detail-image { position: sticky; top: 24px; display: grid; min-height: 320px; place-items: center; overflow: hidden; border-radius: 16px; background: #f5f0f8; color: #8e73a9; font-size: 74px; }
+/* Giữ ảnh combo và các khối sticky của cửa hàng bên dưới Header. */
+.combo-detail-image { position: sticky; top: calc(var(--store-header-height, 0px) + 24px); display: grid; min-height: 320px; place-items: center; overflow: hidden; border-radius: 16px; background: #f5f0f8; color: #8e73a9; font-size: 74px; }
 .combo-detail-content h1 { margin: 8px 0 12px; color: #30243c; font-size: clamp(28px, 4vw, 40px); }
 .combo-detail-content > p { color: #766e7d; line-height: 1.65; }
 
@@ -9119,6 +9280,7 @@ html[data-theme="dark"] .checkout-voucher-available article { border-color: var(
 .checkout-address-dialog .checkout-address-map-canvas { height: min(34vh, 300px); }
 .checkout-guest-selected-address { display: grid; gap: 3px; margin: 8px 0; }
 .checkout-guest-selected-address p { margin: 0; color: #766e7d; }
+/* Điều chỉnh bố cục thanh toán theo chiều rộng màn hình. */
 @media (max-width: 760px) {
   .checkout-address-form-grid { grid-template-columns: 1fr; }
   .checkout-address-field-wide { grid-column: auto; }
@@ -9208,6 +9370,7 @@ html[data-theme="dark"] .checkout-address-dialog .checkout-address-map-error {
   color: var(--text);
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (max-width: 760px) {
   .product-sale-location {
     min-height: 30px;
@@ -9523,14 +9686,17 @@ body[data-page="checkout"] .checkout-voucher-remove {
   grid-column: 2;
 }
 
+/* Điều chỉnh bố cục thanh toán theo chiều rộng màn hình. */
 @media (max-width: 600px) {
   body[data-page="checkout"] :is(.checkout-address-add, .checkout-address-edit, .checkout-voucher-list article button) {
     min-height: 44px;
   }
 }
 
+/* Điều chỉnh bố cục thanh toán theo chiều rộng màn hình. */
 @media (max-width: 420px) {
   body[data-page="checkout"] .checkout-address-detail-card {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Giao diện dùng màu và font sẵn có của cửa hàng và cổng quản lý. */

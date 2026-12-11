@@ -10,11 +10,15 @@
     <title>Quản lý nhân viên | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="employees">
+    <!-- Thông báo chờ xác minh quyền trước khi hiện khu vực nghiệp vụ. -->
     <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền quản trị...</div>
     <div id="admin-app" class="admin-app" hidden>
+      <!-- Thanh bên do JavaScript dựng theo quyền của tài khoản. -->
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
+        <!-- Thanh đầu trang hiển thị thông tin phiên và thao tác của cổng quản lý. -->
         <header id="admin-topbar" class="admin-topbar"></header>
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main id="admin-content" class="admin-content admin-operations-page">
           <section class="admin-page-heading">
             <span>BẢO MẬT TÀI KHOẢN</span>
@@ -65,7 +69,9 @@
         </main>
       </div>
     </div>
+    <!-- Hộp thoại được mở theo thao tác của người dùng và giữ cùng trang hiện tại. -->
     <dialog class="admin-operation-dialog" data-employee-invite-dialog>
+      <!-- Biểu mẫu gửi dữ liệu qua JavaScript sau khi kiểm tra các trường nhập. -->
       <form data-employee-invite-form>
         <h2>Mời email mới</h2>
         <p class="admin-operation-note">Email chưa đăng ký sẽ nhận liên kết thiết lập tên và mật khẩu riêng.</p>

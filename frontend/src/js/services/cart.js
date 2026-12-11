@@ -26,12 +26,14 @@ function getCartStorageKey(scope) {
   return scope === "guest" ? GUEST_CART_KEY : `anh-nguyet-cart:${scope}`;
 }
 
+// Tạo khóa dòng giỏ theo sản phẩm và Variant để phân biệt các phân loại.
 function getCartLineKey(item) {
   return item.variant_id
     ? `variant:${String(item.variant_id)}`
     : `product:${String(item._id ?? item.id)}`;
 }
 
+// Kiểm tra dòng giỏ có đủ dữ liệu trước khi gửi đồng bộ.
 function isSyncableCartItem(item) {
   const productId = Number(item.product_id ?? item._id ?? item.id);
   return (!item.item_type || ["product", "variant"].includes(item.item_type)) &&
@@ -208,6 +210,7 @@ export async function loadCart() {
 
   const scope = activeScope;
   const loadVersion = mutationVersion;
+  // Đọc giỏ của tài khoản từ API bằng phiên của tab.
   const loadAccountCart = async () => {
     try {
       const variantResult = await apiRequest("/cart/variants", {

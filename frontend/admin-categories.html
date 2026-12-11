@@ -10,11 +10,15 @@
     <title>Quản lý danh mục | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="categories">
+    <!-- Thông báo chờ xác minh quyền trước khi hiện khu vực nghiệp vụ. -->
     <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền quản trị...</div>
     <div id="admin-app" class="admin-app" hidden>
+      <!-- Thanh bên do JavaScript dựng theo quyền của tài khoản. -->
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
+        <!-- Thanh đầu trang hiển thị thông tin phiên và thao tác của cổng quản lý. -->
         <header id="admin-topbar" class="admin-topbar"></header>
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main id="admin-content" class="admin-content">
           <section class="admin-page-heading">
             <span>DANH MỤC KINH DOANH</span>
@@ -39,6 +43,7 @@
         </main>
       </div>
     </div>
+    <!-- Hộp thoại được mở theo thao tác của người dùng và giữ cùng trang hiện tại. -->
     <dialog class="admin-operation-dialog" data-category-dialog aria-labelledby="category-dialog-title"><form data-category-form><header><h2 id="category-dialog-title" data-category-dialog-title>Thêm danh mục</h2><button type="button" data-category-close aria-label="Đóng">×</button></header><input type="hidden" name="id" /><label>Tên danh mục<input name="name" maxlength="100" required /></label><label>Mô tả<textarea name="description" maxlength="500" rows="3"></textarea></label><p data-category-form-message role="alert" hidden></p><footer><button type="button" data-category-close>Hủy</button><button class="admin-primary-button" type="submit" data-category-save>Lưu danh mục</button></footer></form></dialog>
     <script src="./config.js"></script>
     <script type="module" src="./src/js/admin/main.js"></script>

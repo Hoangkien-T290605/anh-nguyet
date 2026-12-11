@@ -10,8 +10,10 @@
   </head>
   <body data-page="contact">
     <div class="site-shell">
+      <!-- Đầu trang dùng chung do JavaScript nạp, gồm điều hướng và tình trạng phiên. -->
       <div id="site-header"></div>
       <div id="page-content">
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main class="information-page">
           <nav class="cart-breadcrumb" aria-label="Đường dẫn">
             <a href="index.html">TRANG CHỦ</a><span>/</span><span>LIÊN HỆ</span>
@@ -30,6 +32,7 @@
           <section class="information-card">
             <h2>Biểu mẫu liên hệ</h2>
             <p class="contact-form-note">Biểu mẫu sẽ mở ứng dụng email trên thiết bị của bạn để gửi yêu cầu liên hệ.</p>
+            <!-- Biểu mẫu gửi dữ liệu qua JavaScript sau khi kiểm tra các trường nhập. -->
             <form class="contact-form" id="contact-form">
               <label>Họ tên<input name="name" autocomplete="name" maxlength="100" required /></label>
               <label>Email<input name="email" type="email" autocomplete="email" maxlength="150" required /></label>
@@ -41,6 +44,7 @@
           </section>
         </main>
       </div>
+      <!-- Vùng JavaScript dựng chân trang dùng chung của cửa hàng. -->
       <div id="footer-container"></div>
     </div>
     <script src="./config.js"></script>

@@ -5,6 +5,7 @@ const express = require("express");
 const { test } = require("node:test");
 const { createVariantComboRouter } = require("../variant-combo-routes");
 
+// Mô phỏng các Variant và ghi nhận thao tác giao dịch khi đồng bộ giá mặc định.
 function makeDefaultPricePool(initialVariants) {
   const state = {
     variants: initialVariants.map((variant) => ({ ...variant })),
@@ -68,9 +69,12 @@ function makeDefaultPricePool(initialVariants) {
   return { pool, state };
 }
 
+// Mở máy chủ HTTP cục bộ với các route Variant và kết nối giả.
 async function createTestServer(pool) {
   const app = express();
+  // Giải mã phần thân JSON dùng chung cho các API nhận biểu mẫu.
   app.use(express.json());
+  // Gắn các API phân loại và truyền vào middleware xác thực, phân quyền hiện có.
   app.use(createVariantComboRouter({
     pool,
     authenticate(req, res, next) {
@@ -96,6 +100,7 @@ async function createTestServer(pool) {
   return server;
 }
 
+// Gọi route qua HTTP để kiểm tra mã trạng thái và dữ liệu trả về.
 async function sendRequest(server, method, path, body) {
   return new Promise((resolve, reject) => {
     const request = http.request({
@@ -122,6 +127,7 @@ async function sendRequest(server, method, path, body) {
   });
 }
 
+// Cấp máy chủ và trạng thái giả cho từng ca, rồi đóng kết nối thử nghiệm.
 async function withServer(variants, callback) {
   const { pool, state } = makeDefaultPricePool(variants);
   const server = await createTestServer(pool);

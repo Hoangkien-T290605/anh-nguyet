@@ -1,9 +1,8 @@
 // Đầu trang đồng bộ điều hướng, tài khoản, giao diện và số lượng giỏ hàng.
 import { getCartCount } from "../services/cart.js";
-import { apiRequest, getAvatarUrl } from "../services/api.js";
+import { getCurrentAccount, getAvatarUrl } from "../services/api.js";
 
 const logoUrl = "./assets/logo-anh-nguyet.png";
-const accountIconUrl = "./assets/icon-account.png";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const THEME_KEY = "anh-nguyet-theme";
@@ -56,6 +55,9 @@ function renderAccount() {
   const mount = document.querySelector("[data-header-account]");
   if (!mount) return;
   const session = getSavedSession();
+  // Menu điều hướng dùng chung cho desktop và mobile, hiện tra cứu khi chưa đăng nhập.
+  const lookup = document.querySelector("[data-guest-order-lookup]");
+  if (lookup) lookup.hidden = Boolean(session);
   const user = session
     ? verifiedToken === session.token && verifiedUser
       ? verifiedUser
@@ -109,9 +111,7 @@ function refreshVerifiedAccount() {
   verifiedUser = null;
   verifiedToken = "";
   renderAccount();
-  void apiRequest("/auth/me", {
-    headers: { Authorization: `Bearer ${session.token}` },
-  }).then((result) => {
+  void getCurrentAccount(session.token).then((result) => {
     if (sequence !== roleVerificationSequence) return;
     const currentSession = getSavedSession();
     if (!currentSession || currentSession.token !== session.token || !result.user) return;
@@ -130,6 +130,7 @@ function refreshVerifiedAccount() {
 export function mountHeader() {
   const mount = document.getElementById("site-header");
   if (!mount) return;
+  const lookupPage = document.body.dataset.page === "order-lookup";
 
   mount.innerHTML = `
     <header class="site-header">
@@ -140,6 +141,7 @@ export function mountHeader() {
         <a class="nav-link ${["products", "product-detail"].includes(document.body.dataset.page) ? "is-active" : ""}" href="products.html">Sản phẩm</a>
         <a class="nav-link" href="about.html">Giới thiệu</a>
         <a class="nav-link" href="contact.html">Liên hệ</a>
+        <a class="nav-link${lookupPage ? " is-active" : ""}" href="order-lookup.html" data-guest-order-lookup${lookupPage ? ' aria-current="page"' : ""}>Tra cứu đơn hàng</a>
         <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Chuyển giao diện tối"><img src="./assets/icon_che_do_toi.png" alt="" /></button>
       </nav>
       <label class="search-box"><span aria-hidden="true">⌕</span><input type="search" data-search placeholder="Tìm kiếm sản phẩm..." aria-label="Tìm kiếm sản phẩm" /></label>
@@ -147,9 +149,23 @@ export function mountHeader() {
       <a class="header-action cart-link" href="cart.html"><span class="cart-icon" aria-hidden="true">🛒</span><span class="cart-label">Giỏ hàng</span><b data-cart-quantity>${getCartCount()}</b></a>
     </header>`;
 
-  renderAccount();
   applyTheme(localStorage.getItem(THEME_KEY) || "light");
   refreshVerifiedAccount();
+
+  const header = mount.querySelector(".site-header");
+  // Dùng chiều cao thực để cuộn tới tiêu đề và giữ các khối sticky bên dưới Header.
+  const updateHeaderHeight = () => {
+    document.documentElement.style.setProperty("--store-header-height", `${header.offsetHeight}px`);
+  };
+  updateHeaderHeight();
+  new ResizeObserver(updateHeaderHeight).observe(header);
+
+  // Chỉ đổi trạng thái bóng khi cuộn, không thay đổi kích thước hoặc vị trí Header.
+  const updateHeaderShadow = () => {
+    header.classList.toggle("is-scrolled", window.scrollY > 0);
+  };
+  updateHeaderShadow();
+  window.addEventListener("scroll", updateHeaderShadow, { passive: true });
 
   mount.addEventListener("click", (event) => {
     const menuButton = event.target.closest("[data-menu-toggle]");
@@ -199,7 +215,11 @@ export function mountHeader() {
       count.textContent = String(event.detail?.count ?? getCartCount());
   });
 
-  window.addEventListener("anh-nguyet-xac-thuc-cap-nhat", refreshVerifiedAccount);
+  window.addEventListener("anh-nguyet-xac-thuc-cap-nhat", () => {
+    // Hồ sơ vừa cập nhật tên/ảnh vẫn dùng quyền đã xác thực của cùng token.
+    if (verifiedToken && verifiedToken === getSavedSession()?.token) renderAccount();
+    else refreshVerifiedAccount();
+  });
   window.addEventListener("storage", (event) => {
     if (event.key === AUTH_KEY || event.key === null) refreshVerifiedAccount();
   });

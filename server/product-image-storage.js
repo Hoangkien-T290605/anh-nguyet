@@ -11,6 +11,7 @@ const MIME_EXTENSIONS = {
   "image/gif": new Set([".gif"]),
 };
 
+// Kiểm tra tên tệp trước khi dùng cho đường dẫn lưu trữ.
 function tenGocAnToan(originalName) {
   const baseName = String(originalName || "")
     .split(/[\\/]/)
@@ -30,6 +31,7 @@ function tenGocAnToan(originalName) {
   return normalized || "anh-san-pham";
 }
 
+// Xác định định dạng ảnh được phép xử lý.
 function phanMoRongHopLe(originalName, mimeType, allowedImageTypes) {
   const validExtensions = MIME_EXTENSIONS[mimeType];
   if (!validExtensions) throw new Error("Định dạng ảnh không được hỗ trợ");
@@ -38,6 +40,7 @@ function phanMoRongHopLe(originalName, mimeType, allowedImageTypes) {
   return allowedImageTypes[mimeType];
 }
 
+// Lưu ảnh vào thư mục của nghiệp vụ và trả thông tin tệp cho luồng gọi.
 async function luuAnhSanPhamCucBo({
   directory,
   file,
@@ -81,6 +84,7 @@ async function luuAnhSanPhamCucBo({
   throw new Error("Không thể tạo tên ảnh duy nhất sau nhiều lần thử");
 }
 
+// Kiểm tra tên tệp trước khi dùng cho đường dẫn lưu trữ.
 function tenTepGalleryQuanTriDuoc(fileName) {
   if (typeof fileName !== "string" || path.basename(fileName) !== fileName) return false;
   const extension = "(?:jpg|jpeg|png|webp|gif)";

@@ -4,6 +4,7 @@ import { mountAdminShell } from "./shell.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readSession() {
   try {
     const value = JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
@@ -13,6 +14,7 @@ function readSession() {
   }
 }
 
+// Chuyển người dùng về cổng đăng nhập phù hợp khi thiếu phiên hợp lệ.
 function redirectToLogin(page, expired = false, employeePortal = false) {
   const returnTo = `${employeePortal ? "employee" : "admin"}-${page}.html`;
   const query = new URLSearchParams({ returnTo });
@@ -20,6 +22,7 @@ function redirectToLogin(page, expired = false, employeePortal = false) {
   window.location.replace(`${employeePortal ? "employee" : "admin"}-login.html?${query.toString()}`);
 }
 
+// Xác minh quyền của phiên trước khi dựng khung quản trị và nạp trang con.
 async function startAdminPage() {
   const page = document.body.dataset.adminPage;
   if (page === "login" || page === "employee-login") {
@@ -60,13 +63,13 @@ async function startAdminPage() {
       window.location.replace("employee-account.html");
       return;
     }
-    mountAdminShell(result.user, page, employeePortal ? "employee" : "admin", session.token);
+    mountAdminShell(result.user, page, employeePortal ? "employee" : "admin");
     gate.hidden = true;
     root.hidden = false;
 
-    if (employeePortal && pageKey === "dashboard") {
-      const { mountEmployeeDashboard } = await import("../pages/employee-dashboard.js");
-      await mountEmployeeDashboard();
+    if (pageKey === "dashboard") {
+      const { mountAdminDashboard } = await import("../pages/admin-dashboard.js");
+      mountAdminDashboard(employeePortal);
     } else if (employeePortal && pageKey === "vouchers") {
       const { mountEmployeeVouchers } = await import("../pages/employee-vouchers.js");
       await mountEmployeeVouchers();
@@ -76,9 +79,6 @@ async function startAdminPage() {
     } else if (!employeePortal && page === "employees") {
       const { mountAdminEmployees } = await import("../pages/admin-employees.js");
       await mountAdminEmployees();
-    } else if (pageKey === "dashboard" && !employeePortal) {
-      const { mountAdminDashboard } = await import("../pages/admin-dashboard.js");
-      mountAdminDashboard();
     } else if (pageKey === "products" && !employeePortal) {
       const { mountAdminProducts } = await import("../pages/admin-products.js");
       await mountAdminProducts();

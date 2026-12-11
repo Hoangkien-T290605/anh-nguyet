@@ -10,11 +10,15 @@
     <title>Cấu hình vận chuyển | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="shipping">
+    <!-- Thông báo chờ xác minh quyền trước khi hiện khu vực nghiệp vụ. -->
     <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền quản trị...</div>
     <div id="admin-app" class="admin-app" hidden>
+      <!-- Thanh bên do JavaScript dựng theo quyền của tài khoản. -->
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
+        <!-- Thanh đầu trang hiển thị thông tin phiên và thao tác của cổng quản lý. -->
         <header id="admin-topbar" class="admin-topbar"></header>
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main id="admin-content" class="admin-content">
           <header class="admin-page-heading admin-shipping-heading">
             <div>
@@ -45,7 +49,9 @@
         </main>
       </div>
     </div>
+    <!-- Hộp thoại được mở theo thao tác của người dùng và giữ cùng trang hiện tại. -->
     <dialog class="admin-operation-dialog admin-shipping-dialog" data-shipping-dialog aria-labelledby="shipping-dialog-title">
+      <!-- Biểu mẫu gửi dữ liệu qua JavaScript sau khi kiểm tra các trường nhập. -->
       <form data-shipping-form>
         <header>
           <h2 id="shipping-dialog-title" data-shipping-dialog-title>Thêm khu vực</h2>

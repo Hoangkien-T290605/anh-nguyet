@@ -1,32 +1,14 @@
 // Trang danh sách tải sản phẩm thật và hỗ trợ tìm kiếm, lọc, sắp xếp.
 import { apiRequest } from "../services/api.js";
-import { createProductSearchMatcher } from "../services/product-search.js";
+import { createProductSearchMatcher, foldSearchText, normalizeSearchText } from "../services/product-search.js";
 import { addToCart } from "../services/cart.js";
 import {
   bindImageFallback,
-  escapeHTML,
   createProductCard,
   hasRealProductClassifications,
 } from "../components/product-card.js";
 
 const decorationUrl = "./assets/icon-decoration.png";
-
-// Chuẩn hóa chữ viết nhưng vẫn giữ dấu để phân biệt các từ tiếng Việt.
-function normalizeSearchText(value = "") {
-  return String(value)
-    .toLocaleLowerCase("vi")
-    .normalize("NFC")
-    .trim()
-    .replace(/\s+/g, " ");
-}
-
-// Tạo dạng không dấu dùng riêng cho từng từ khóa người dùng gõ không dấu.
-function foldSearchText(value = "") {
-  return normalizeSearchText(value)
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d");
-}
 
 // Xác định nhóm con dựa trên danh mục và tên sản phẩm.
 function getSubcategory(product) {

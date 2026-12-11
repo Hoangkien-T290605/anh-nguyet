@@ -65,6 +65,7 @@ const REQUIRED_RELATIONS = [
   ["product_option_values", "product_id", "product_option_groups", "product_id"],
 ];
 
+// Biểu diễn lỗi nghiệp vụ để API trả mã trạng thái phù hợp.
 class ProductDeleteError extends Error {
   constructor(status, message, code) {
     super(message);
@@ -73,6 +74,7 @@ class ProductDeleteError extends Error {
   }
 }
 
+// Chặn định danh không hợp lệ trước khi đưa vào câu SQL động.
 function assertIdentifier(identifier) {
   if (!/^[A-Za-z0-9_]+$/.test(identifier)) {
     throw new ProductDeleteError(503, "Không thể xác minh cấu trúc tham chiếu sản phẩm.", "PRODUCT_SCHEMA_UNVERIFIED");
@@ -80,6 +82,7 @@ function assertIdentifier(identifier) {
   return `\`${identifier}\``;
 }
 
+// Tạo lỗi dành cho trường hợp schema thiếu dữ liệu kiểm chứng cần thiết.
 function schemaError() {
   return new ProductDeleteError(
     503,
@@ -88,6 +91,7 @@ function schemaError() {
   );
 }
 
+// Kiểm tra truy vấn có ghi nhận dữ liệu tham chiếu hay không.
 async function hasRows(connection, table, column, values) {
   if (!values.length) return false;
   const placeholders = values.map(() => "?").join(", ");
@@ -98,6 +102,7 @@ async function hasRows(connection, table, column, values) {
   return rows.length > 0;
 }
 
+// Đọc quan hệ bảng để xác định sản phẩm có thể được xóa an toàn hay không.
 async function inspectProductDeleteSchema(connection) {
   // Chỉ cho phép xóa khi metadata xác nhận đủ cột và quan hệ cần bảo vệ.
   let columnRows;
@@ -168,6 +173,7 @@ async function inspectProductDeleteSchema(connection) {
   return { columns, references };
 }
 
+// Chọn xóa hoặc ngừng bán dựa trên quan hệ khóa ngoại và dữ liệu lịch sử.
 async function deleteProductSafely(pool, productId) {
   const connection = await pool.getConnection();
   let transactionStarted = false;
@@ -198,6 +204,7 @@ async function deleteProductSafely(pool, productId) {
     }
 
     let preservationReason = null;
+    // Giữ bản ghi sản phẩm và lưu lý do cần bảo toàn dữ liệu.
     const preserveForReason = (reason) => {
       if (!preservationReason) preservationReason = reason;
     };
@@ -312,6 +319,7 @@ async function deleteProductSafely(pool, productId) {
   }
 }
 
+// Gắn luồng xóa sản phẩm vào router với kiểm tra phiên và quyền Admin.
 function registerProductDeleteRoute(app, {
   pool,
   authenticate,
@@ -319,6 +327,7 @@ function registerProductDeleteRoute(app, {
   deleteProductImage,
   deleteGalleryImage,
 }) {
+  // Chỉ Admin được yêu cầu xóa, với kiểm tra các dữ liệu cần bảo toàn.
   app.delete(
     "/api/products/:id",
     authenticate,

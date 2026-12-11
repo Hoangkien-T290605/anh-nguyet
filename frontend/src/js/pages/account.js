@@ -1,10 +1,12 @@
 // Trang tài khoản gồm hồ sơ, địa chỉ và lịch sử đơn hàng của người dùng.
 import {
   API_BASE_URL,
+  getCurrentAccount,
   getAvatarUrl,
-  getProductImageUrl,
 } from "../services/api.js";
-import { formatOrderDate, renderOrderProgress, renderOrderStatus } from "../components/order-progress.js";
+import { formatVnd as formatCurrency } from "../services/money.js";
+import { renderOrderItem } from "../components/order-item.js";
+import { formatOrderDate, getOrderStatusLabel, renderOrderProgress, renderOrderStatus, renderPaymentStatus } from "../components/order-progress.js";
 
 const {
   divIcon,
@@ -16,6 +18,8 @@ const accountIconUrl = "./assets/icon-account.png";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
+const ORDER_PAGE_SIZE = 10;
+const ORDER_FILTERS = ["pending_confirmation", "confirmed", "preparing", "shipping", "completed", "cancelled"];
 const DEFAULT_CENTER = [16, 106];
 const addressMarkerIcon = divIcon?.({
   className: "account-map-marker",
@@ -57,18 +61,6 @@ function getInitials(name = "") {
   return words.length > 1
     ? `${words.at(-1)[0]}${words[0][0]}`.toUpperCase()
     : (words[0] || "AN").slice(0, 2).toUpperCase();
-}
-
-// Định dạng tổng tiền đơn hàng theo tiền tệ Việt Nam.
-function formatCurrency(value) {
-  const amount = Number(value);
-  return Number.isFinite(amount)
-    ? new Intl.NumberFormat("vi-VN", {
-        style: "currency",
-        currency: "VND",
-        maximumFractionDigits: 0,
-      }).format(amount)
-    : "—";
 }
 
 // Gửi yêu cầu có JWT và giữ thông tin trạng thái lỗi cho trang tài khoản.
@@ -124,12 +116,14 @@ async function accountRequest(path, auth, options = {}) {
 export async function mountAccount() {
   const root = document.getElementById("account-goc");
   const requestedTab = new URLSearchParams(window.location.search).get("tab");
+  const rawOrder = new URLSearchParams(window.location.search).get("order");
+  const requestedOrder = /^[1-9]\d{0,19}$/.test(rawOrder || "") ? rawOrder : "";
   const initialTab = ["profile", "addresses", "orders"].includes(requestedTab)
     ? requestedTab
     : "profile";
   const auth = readAuthSession();
   if (!auth) {
-    const returnTo = `account.html?tab=${initialTab}`;
+    const returnTo = `account.html?tab=${initialTab}${initialTab==="orders"&&requestedOrder?`&order=${requestedOrder}`:""}`;
     window.location.replace(
       `login.html?returnTo=${encodeURIComponent(returnTo)}`,
     );
@@ -139,6 +133,8 @@ export async function mountAccount() {
   let user = auth.user;
   let addresses = [];
   let orders = [];
+  let orderFilter = "";
+  let orderPage = 1;
   let ordersLoaded = false;
   let ordersLoading = false;
   let ordersError = "";
@@ -204,11 +200,15 @@ export async function mountAccount() {
     }
   };
   // Tải đơn hàng của tài khoản và ghi nhận trạng thái tải/lỗi cho giao diện.
-  const loadOrders = async () => {
+  const loadOrders = async (background = false) => {
     if (ordersLoading) return;
+    const showLoading = !background || !ordersLoaded || Boolean(ordersError);
     ordersLoading = true;
-    ordersError = "";
-    hienThiTrangTaiKhoan();
+    if (showLoading) {
+      ordersError = "";
+      hienThiTrangTaiKhoan();
+    }
+    let shouldRender = showLoading;
     try {
       const collected = [];
       let page = 1;
@@ -226,6 +226,7 @@ export async function mountAccount() {
           break;
         page++;
       } while (page <= 1000);
+      shouldRender ||= JSON.stringify(orders) !== JSON.stringify(collected);
       orders = collected;
       ordersLoaded = true;
       if (
@@ -236,17 +237,17 @@ export async function mountAccount() {
         selectedOrder = null;
       }
     } catch (error) {
-      if (error.status !== 401)
+      if (showLoading && error.status !== 401)
         ordersError = error.message || "Không thể tải danh sách đơn hàng.";
     } finally {
       ordersLoading = false;
-      hienThiTrangTaiKhoan();
+      if (shouldRender && tab === "orders" && !reviewFormProductId) hienThiTrangTaiKhoan();
     }
   };
 
   // Kiểm tra điều kiện đánh giá theo từng sản phẩm bằng tài khoản hiện tại.
   const taiDieuKienDanhGiaDonHang = async (order, force = false) => {
-    if (order?.status !== "completed") return;
+    if (!order?.review_eligible) return;
     const productIds = [...new Set(
       (Array.isArray(order.items) ? order.items : [])
         .map((item) => item.product_id)
@@ -471,8 +472,12 @@ export async function mountAccount() {
 
   // Hiển thị danh sách đơn hàng và bộ lọc trạng thái.
   function hienThiDonHang() {
+    const filtered = orderFilter ? orders.filter((order) => order.status === orderFilter) : orders;
+    const pageCount = Math.max(1, Math.ceil(filtered.length / ORDER_PAGE_SIZE));
+    orderPage = Math.min(orderPage, pageCount);
+    const start = (orderPage - 1) * ORDER_PAGE_SIZE;
     let content;
-    if (ordersLoading || (!ordersLoaded && !ordersError)) {
+    if (!ordersLoaded && !ordersError) {
       content =
         '<div class="account-order-unavailable" role="status"><div class="account-loading-spinner"></div><p>Đang tải đơn hàng...</p></div>';
     } else if (ordersError) {
@@ -480,8 +485,10 @@ export async function mountAccount() {
     } else if (!orders.length) {
       content =
         '<div class="account-order-unavailable"><div class="account-empty-icon">▤</div><h2>Bạn chưa có đơn hàng</h2><p>Các đơn hàng đã đặt sẽ hiển thị tại đây.</p></div>';
+    } else if (!filtered.length) {
+      content = '<div class="account-order-unavailable" role="status"><p>Không có đơn hàng ở trạng thái này.</p></div>';
     } else {
-      content = `<div class="account-order-list">${orders
+      content = `<div class="account-order-list">${filtered.slice(start, start + ORDER_PAGE_SIZE)
         .map((order) => {
           const id = String(order.id);
           const isOpen = selectedOrderId === id;
@@ -489,10 +496,11 @@ export async function mountAccount() {
           return `<article class="account-order-card">
           <div class="account-order-card-heading">
             <div><span class="account-order-label">MÃ ĐƠN HÀNG</span><strong>#${escapeHTML(id)}</strong></div>
-            ${renderOrderStatus(order.status, order.is_simulation)}
+            ${renderOrderStatus(order.status)}
           </div>
-          ${detail ? renderOrderProgress({ ...detail, status: order.status }) : ""}
+          ${detail ? renderOrderProgress(detail) : ""}
           <div class="account-order-card-sub"><span>Ngày đặt</span><strong>${escapeHTML(formatOrderDate(order.created_at))}</strong></div>
+          <div class="account-order-card-sub"><span>Thanh toán</span>${renderPaymentStatus(order.payment_status, order.payment_method)}</div>
           <div class="account-order-card-tong"><span>Tổng tiền</span><strong>${escapeHTML(formatCurrency(order.total_amount))}</strong></div>
           <button class="account-order-detail-button" type="button" data-order-detail="${escapeHTML(id)}" aria-expanded="${isOpen}" ${orderDetailLoading ? "disabled" : ""}>${isOpen && selectedOrder ? "Đóng chi tiết" : isOpen && orderDetailLoading ? "Đang tải..." : isOpen && orderDetailError ? "Thử lại chi tiết" : "Xem chi tiết"}</button>
           ${isOpen ? hienThiChiTietDonHang(id) : ""}
@@ -501,7 +509,14 @@ export async function mountAccount() {
         .join("")}</div>`;
     }
 
-    return `<div class="account-content-heading account-order-heading"><div><span class="account-eyebrow">LỊCH SỬ GIAO DỊCH</span><h1>Đơn hàng của tôi</h1><p>Theo dõi trạng thái và thông tin các đơn hàng đã đặt.</p></div><label class="account-order-filter">Trạng thái<select disabled aria-label="Lọc đơn hàng theo trạng thái"><option>Tất cả đơn hàng</option><option>Chờ xác nhận</option><option>Đã xác nhận</option><option>Đang chuẩn bị</option><option>Đang giao</option><option>Hoàn thành</option><option>Đã hủy</option></select></label></div>${content}`;
+    const pagination = pageCount > 1 && !ordersError
+      ? `<nav class="account-order-pagination" aria-label="Phân trang đơn hàng">
+          <button class="account-order-detail-button" type="button" data-order-page="${orderPage - 1}" ${orderPage === 1 ? "disabled" : ""}>Trang trước</button>
+          <span role="status">Trang ${orderPage} / ${pageCount}</span>
+          <button class="account-order-detail-button" type="button" data-order-page="${orderPage + 1}" ${orderPage === pageCount ? "disabled" : ""}>Trang sau</button>
+        </nav>`
+      : "";
+    return `<div class="account-content-heading account-order-heading"><div><span class="account-eyebrow">LỊCH SỬ GIAO DỊCH</span><h1>Đơn hàng của tôi</h1><p>Theo dõi trạng thái và thông tin các đơn hàng đã đặt.</p></div><label class="account-order-filter">Trạng thái<select data-order-filter aria-label="Lọc đơn hàng theo trạng thái"><option value="">Tất cả đơn hàng</option>${ORDER_FILTERS.map((status) => `<option value="${status}" ${status === orderFilter ? "selected" : ""}>${getOrderStatusLabel(status)}</option>`).join("")}</select></label></div>${content}${pagination}`;
   }
 
   // Hiển thị đúng trạng thái đánh giá cho từng sản phẩm trong đơn đã hoàn thành.
@@ -549,27 +564,13 @@ export async function mountAccount() {
     if (!selectedOrder || String(selectedOrder.id) !== orderId) return "";
 
     const items = Array.isArray(selectedOrder.items) ? selectedOrder.items : [];
-    const orderCompleted = selectedOrder.status === "completed";
+    const canReviewOrder = selectedOrder.review_eligible;
     const itemMarkup = items.length
       ? items
           .map((item) => {
-            const image = getProductImageUrl(item.product_image);
             const productId = item.product_id == null ? "" : String(item.product_id);
-            const productName = item.product_name || "Sản phẩm";
-            const variantDescription = [
-              item.variant_name_snapshot && !item.variant_options?.length
-                ? item.variant_name_snapshot
-                : "",
-              item.variant_sku ? `SKU: ${item.variant_sku}` : "",
-              Array.isArray(item.variant_options)
-                ? item.variant_options.map((option) => `${option.name}: ${option.value}`).join(" · ")
-                : "",
-            ].filter(Boolean).join(" · ");
-            return `<div class="account-order-product">
-            <div class="account-order-product-image">${image ? `<img src="${escapeHTML(image)}" alt="${escapeHTML(productName)}" data-order-image />` : "<span>❋</span>"}</div>
-            <div class="account-order-product-content"><strong>${escapeHTML(productName)}</strong>${variantDescription ? `<small>${escapeHTML(variantDescription)}</small>` : ""}<span>${Number(item.quantity) || 0} × ${escapeHTML(formatCurrency(item.unit_price))}</span>${productId ? hienThiTrangThaiDanhGia(productId, orderCompleted) : ""}</div>
-            <strong class="account-order-product-tong">${escapeHTML(formatCurrency(item.line_total))}</strong>
-          </div>${productId ? hienThiBieuMauDanhGia(productId, productName) : ""}`;
+            return renderOrderItem(item, productId ? hienThiTrangThaiDanhGia(productId, canReviewOrder) : "") +
+              (productId ? hienThiBieuMauDanhGia(productId, item.product_name || "Sản phẩm") : "");
           })
           .join("")
       : '<p class="account-order-detail-empty">Đơn hàng không có thông tin sản phẩm.</p>';
@@ -675,6 +676,13 @@ export async function mountAccount() {
       await loadOrders();
       return;
     }
+    const pageButton = event.target.closest("[data-order-page]");
+    if (pageButton) {
+      orderPage = Number(pageButton.dataset.orderPage);
+      hienThiTrangTaiKhoan();
+      root.querySelector("[data-order-page]:enabled")?.focus();
+      return;
+    }
     const orderDetailButton = event.target.closest("[data-order-detail]");
     if (orderDetailButton) {
       const orderId = orderDetailButton.dataset.orderDetail;
@@ -701,7 +709,7 @@ export async function mountAccount() {
         selectedOrder = result.data;
         // Đồng bộ nhãn và tiến trình ngay khi chi tiết trả về trạng thái mới hơn danh sách.
         orders = orders.map((order) => String(order.id) === orderId
-          ? { ...order, status: selectedOrder.status }
+          ? { ...order, status: selectedOrder.status, payment_status: selectedOrder.payment_status }
           : order);
       } catch (error) {
         if (error.status !== 401)
@@ -931,6 +939,13 @@ export async function mountAccount() {
     }
   });
   root.addEventListener("change", async (event) => {
+    if (event.target.matches("[data-order-filter]")) {
+      orderFilter = event.target.value;
+      orderPage = 1;
+      hienThiTrangTaiKhoan();
+      root.querySelector("[data-order-filter]")?.focus();
+      return;
+    }
     if (event.target.matches("[data-account-review-images]")) {
       const files = Array.from(event.target.files || []);
       const feedback = event.target.form.querySelector("[data-account-review-feedback]");
@@ -997,7 +1012,7 @@ export async function mountAccount() {
       const feedback = form.querySelector("[data-account-review-feedback]");
       const submitButton = form.querySelector('button[type="submit"]');
       const belongsToCompletedOrder =
-        selectedOrder?.status === "completed" &&
+        selectedOrder?.review_eligible &&
         Array.isArray(selectedOrder.items) &&
         selectedOrder.items.some((item) => String(item.product_id) === productId);
       if (
@@ -1241,12 +1256,15 @@ export async function mountAccount() {
   root.innerHTML =
     '<div class="account-loading-card"><span class="account-loading-spinner"></span><p>Đang tải thông tin tài khoản...</p></div>';
   try {
-    const result = await guiYeuCauTaiKhoanNoiBo("/auth/me");
+    const result = await getCurrentAccount(auth.token);
     if (!result.user) throw new Error("Không thể tải thông tin tài khoản.");
     capNhatNguoiDung(result.user);
     hienThiTrangTaiKhoan();
   } catch (error) {
-    if (error.status === 401) return;
+    if (error.status === 401) {
+      xoaPhienHetHan();
+      return;
+    }
     hienThongBaoTaiKhoan(
       `Không thể tải hồ sơ từ máy chủ. ${error.message}`,
       "error",
@@ -1261,13 +1279,21 @@ export async function mountAccount() {
     }
   }
   hienThiTrangTaiKhoan();
-  if (tab === "orders") await loadOrders();
+  if (tab === "orders") {
+    await loadOrders();
+    const orderIndex = orders.findIndex((order) => String(order.id) === requestedOrder);
+    if (orderIndex >= 0) {
+      orderPage = Math.floor(orderIndex / ORDER_PAGE_SIZE) + 1;
+      hienThiTrangTaiKhoan();
+      root.querySelector(`[data-order-detail="${requestedOrder}"]`)?.click();
+    }
+  }
 
   const pollingTimer = window.setInterval(() => {
-    if (!document.hidden && tab === "orders") void loadOrders();
+    if (!document.hidden && tab === "orders" && !reviewFormProductId) void loadOrders(true);
   }, 15000);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && tab === "orders") void loadOrders();
+    if (!document.hidden && tab === "orders" && !reviewFormProductId) void loadOrders(true);
   });
   window.addEventListener("beforeunload", () => window.clearInterval(pollingTimer), { once: true });
 }

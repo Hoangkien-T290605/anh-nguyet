@@ -1,3 +1,4 @@
+// Kiểm thử Express chỉ tin địa chỉ chuyển tiếp từ proxy được cấu hình.
 const assert = require("node:assert/strict");
 const express = require("express");
 const { test } = require("node:test");
@@ -24,3 +25,4 @@ test("invalid proxy ranges fail during configuration", () => {
   const app = express();
   assert.throws(() => configureTrustedProxies(app, "not-an-address"));
 });
+// Kiểm thử địa chỉ nguồn khi Express chạy trực tiếp hoặc sau proxy tin cậy.

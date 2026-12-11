@@ -7,12 +7,14 @@ const AUTH_KEY = "anh-nguyet-auth";
 const PAGE_SIZE = 20;
 const employeePortal = window.location.pathname.split("/").pop().startsWith("employee-");
 
+// Chuyển người dùng về cổng đăng nhập phù hợp khi thiếu phiên hợp lệ.
 function redirectToPortalLogin(expired = false) {
   const file = window.location.pathname.split("/").pop();
   window.location.replace((employeePortal ? "employee-login" : "admin-login") + ".html?" +
     (expired ? "session=expired&" : "") + "returnTo=" + encodeURIComponent(file));
 }
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readSession() {
   try {
     return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
@@ -21,6 +23,7 @@ function readSession() {
   }
 }
 
+// Định dạng ngày trả về từ API để hiển thị trên trang.
 function formatDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -28,14 +31,17 @@ function formatDate(value) {
     : new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+// Định dạng điểm đánh giá trung bình để hiển thị.
 function formatAverage(value) {
   return value == null || !Number.isFinite(Number(value)) ? "—" : `${Number(value).toFixed(2)} / 5`;
 }
 
+// Chuẩn hóa trạng thái hiển thị của đánh giá từ dữ liệu API.
 function isVisible(review) {
   return review.is_visible !== false && review.is_visible !== 0;
 }
 
+// Đổi đường dẫn ảnh đánh giá thành địa chỉ dùng được trong trình duyệt.
 function getMediaUrl(item) {
   const value = typeof item === "string" ? item : item?.url;
   if (typeof value !== "string" || !value.trim()) return "";
@@ -48,6 +54,7 @@ function getMediaUrl(item) {
   }
 }
 
+// Dựng dải ảnh đính kèm để xem trong chi tiết đánh giá.
 function renderImageStrip(review, detailed = false) {
   const media = Array.isArray(review.media)
     ? review.media.map((item) => ({ item, url: getMediaUrl(item) })).filter(({ url }) => url)
@@ -58,6 +65,7 @@ function renderImageStrip(review, detailed = false) {
   ).join("")}</div>`;
 }
 
+// Khởi tạo bộ lọc, danh sách và các thao tác kiểm duyệt đánh giá.
 export async function mountAdminReviews() {
   const root = document.getElementById("admin-reviews-root");
   const search = document.querySelector("[data-review-search]");
@@ -108,6 +116,7 @@ export async function mountAdminReviews() {
   const savingChecks = new Set();
   const checkErrors = new Map();
 
+  // Đồng bộ trạng thái mở rộng của nhóm thống kê theo sản phẩm.
   function setProductsExpanded(expanded) {
     if (!productsBody || !productsWrap || !productsToggle || !productsToggleIcon || !productsToggleText) return;
     productsExpanded = expanded;
@@ -119,6 +128,7 @@ export async function mountAdminReviews() {
     productsToggleText.textContent = expanded ? "Thu gọn" : "Xem thống kê";
   }
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   function showFeedback(text = notice, isError = noticeError) {
     const message = text || loadError;
     feedback.textContent = message;
@@ -127,6 +137,7 @@ export async function mountAdminReviews() {
     feedback.setAttribute("role", isError || (!text && loadError) ? "alert" : "status");
   }
 
+  // Dựng điều khiển phân trang từ trang hiện tại và số trang có dữ liệu.
   function renderPagination() {
     const pages = Math.ceil(totalCount / PAGE_SIZE);
     pagination.hidden = loading || Boolean(loadError) || pages <= 1;
@@ -137,6 +148,7 @@ export async function mountAdminReviews() {
     pagination.innerHTML = `<button type="button" data-review-page="-1" ${currentPage <= 1 ? "disabled" : ""}>Trang trước</button><span>Trang ${currentPage} / ${pages} · ${totalCount} đánh giá</span><button type="button" data-review-page="1" ${currentPage >= pages ? "disabled" : ""}>Trang sau</button>`;
   }
 
+  // Gắn ảnh dự phòng cho các phần tử ảnh không tải được.
   function bindImageFallbacks(scope = root) {
     scope.querySelectorAll("[data-review-image]").forEach((image) => {
       image.addEventListener("error", () => {
@@ -147,6 +159,7 @@ export async function mountAdminReviews() {
     });
   }
 
+  // Dựng danh sách đánh giá theo bộ lọc và quyền kiểm duyệt.
   function renderReviews() {
     if (loading) {
       root.innerHTML = '<div class="checkout-loading"><span class="account-loading-spinner"></span><p>Đang tải đánh giá...</p></div>';
@@ -167,7 +180,7 @@ export async function mountAdminReviews() {
       const id = String(review.id);
       const visible = isVisible(review);
       return `<article class="admin-review-card">
-        <div class="admin-review-heading"><div><strong>${escapeHTML(review.product_name || "Sản phẩm")}</strong><span>Khách: ${escapeHTML(review.customer_name || "Khách hàng")} ${review.is_sample ? '<span class="admin-review-sample-badge">Đánh giá mẫu</span>' : ""}</span></div><span class="admin-review-status ${visible ? "is-visible" : "is-hidden"}">${visible ? "Đang hiển thị" : "Đã ẩn"}</span></div>
+        <div class="admin-review-heading"><div><strong>${escapeHTML(review.product_name || "Sản phẩm")}</strong><span>Khách: ${escapeHTML(review.customer_name || "Khách hàng")}</span></div><span class="admin-review-status ${visible ? "is-visible" : "is-hidden"}">${visible ? "Đang hiển thị" : "Đã ẩn"}</span></div>
         <div class="admin-review-rating" aria-label="${Number(review.rating) || 0} trên 5 sao">${"★".repeat(Math.max(0, Math.min(5, Number(review.rating) || 0)))}<span>${Number(review.rating) || 0}/5</span></div>
         <p class="admin-review-comment">${escapeHTML(review.comment || "(Không có nhận xét)")}</p>
         ${renderImageStrip(review)}
@@ -180,6 +193,7 @@ export async function mountAdminReviews() {
     renderPagination();
   }
 
+  // Đọc số liệu tổng hợp đánh giá rồi làm mới khu vực thống kê tương ứng.
   async function loadSummary() {
     if (!Object.values(summaryFields).every(Boolean)) return;
     try {
@@ -203,6 +217,7 @@ export async function mountAdminReviews() {
     }
   }
 
+  // Đọc số liệu tổng hợp đánh giá rồi làm mới khu vực thống kê tương ứng.
   async function loadProductStatistics() {
     if (!productFilter || !productsMessage || !productsWrap || !productsCount || !productsRows) return;
     productsMessage.hidden = false;
@@ -248,6 +263,7 @@ export async function mountAdminReviews() {
     }
   }
 
+  // Tải nội dung đầy đủ của đánh giá đang chọn để mở hộp thoại.
   async function openReviewDetail(id) {
     detail.innerHTML = '<p role="status">Đang tải chi tiết đánh giá...</p>';
     detail.dataset.reviewId = id;
@@ -264,7 +280,7 @@ export async function mountAdminReviews() {
       detail.innerHTML = `<div class="admin-review-detail-meta">
         <div><span>Mã đánh giá</span><strong>#${escapeHTML(review.id)}</strong></div>
         <div><span>Sản phẩm</span><strong>${escapeHTML(review.product_name || "Sản phẩm")}</strong></div>
-        <div><span>Khách hàng</span><strong>${escapeHTML(review.customer_name || "Khách hàng")} ${review.is_sample ? '<span class="admin-review-sample-badge">Đánh giá mẫu</span>' : ""}</strong><small>${review.customer_id == null ? "Khách vãng lai" : "Tài khoản khách hàng"}</small></div>
+        <div><span>Khách hàng</span><strong>${escapeHTML(review.customer_name || "Khách hàng")}</strong><small>${review.customer_id == null ? "Khách vãng lai" : "Tài khoản khách hàng"}</small></div>
         ${review.order_id == null ? "" : `<div><span>Đơn hàng liên kết</span><strong>#${escapeHTML(review.order_id)}</strong></div>`}
         <div><span>Email khách hàng</span><strong>${escapeHTML(review.customer_email || "—")}</strong></div>
         <div><span>Số điện thoại</span><strong>${escapeHTML(review.customer_phone || "—")}</strong></div>
@@ -282,6 +298,7 @@ export async function mountAdminReviews() {
     }
   }
 
+  // Gửi bộ lọc và trang hiện tại để lấy danh sách đánh giá.
   async function loadReviews(background = false) {
     const requestId = ++listRequestId;
     listController?.abort();
@@ -359,6 +376,7 @@ export async function mountAdminReviews() {
     }
   }
 
+  // Ghi dấu đã kiểm tra cho đánh giá đang thao tác.
   async function checkReview(id) {
     if (savingChecks.has(id)) return;
     savingChecks.add(id);
@@ -391,6 +409,7 @@ export async function mountAdminReviews() {
     }
   }
 
+  // Gửi thao tác kiểm duyệt và cập nhật lại dữ liệu hiển thị.
   async function actOnReview(id, action) {
     if (pending.has(id)) return;
     const review = reviews.find((item) => String(item.id) === id);
@@ -425,6 +444,7 @@ export async function mountAdminReviews() {
     }
   }
 
+  // Đưa phân trang về đầu khi thay điều kiện lọc.
   function reloadFromFirstPage() {
     currentPage = 1;
     notice = "";

@@ -10,6 +10,7 @@ const {
   validateVariantOptionSelection,
 } = require("../variant-combo-routes");
 
+// Tạo lỗi trùng khóa kiểu MySQL để kiểm tra cách API xử lý xung đột SKU.
 function duplicateEntry(keyName) {
   const error = new Error(`Duplicate entry for key '${keyName}'`);
   error.code = "ER_DUP_ENTRY";

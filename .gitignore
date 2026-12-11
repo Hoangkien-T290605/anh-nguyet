@@ -2,21 +2,24 @@
 node_modules/
 **/node_modules/
 
-# Environment variables and secrets
+# Biến môi trường và thông tin bí mật
 .env
 .env.*
 !.env.example
 
-# Build output
+# Đầu ra do công cụ build tạo
 dist/
 **/dist/
 
-# Logs
+# Nhật ký chạy cục bộ
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
+/npm-cache/
+/server/.runtime/
+*.log
 
-# Editor and operating system files
+# Tệp của trình soạn thảo và hệ điều hành
 .vscode/
 !.vscode/
 .vscode/*
@@ -25,14 +28,16 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 
-# User uploaded files
+# Tệp do người dùng tải lên
 server/uploads/
 frontend/images/products/*
 !frontend/images/products/.gitkeep
 
-# Database backups (contain private user data)
+# Bản sao lưu database có thể chứa dữ liệu cá nhân
 database/anh_nguyet_full_backup.sql
+/database/anh_nguyet.sql
 /database/backups/
 /database/backups/*.sql
 /backups/
 /server/.test-artifacts/
+*.xlsx

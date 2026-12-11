@@ -2,8 +2,10 @@
 import { apiRequest, getAvatarUrl } from "../services/api.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readSession() { try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null"); } catch { return null; } }
 
+// Khởi tạo hồ sơ nhân viên, ảnh đại diện và luồng đổi mật khẩu OTP.
 export async function mountEmployeeAccount() {
   const session = readSession();
   const info = document.querySelector("[data-employee-account-message]");

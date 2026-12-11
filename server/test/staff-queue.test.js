@@ -1,3 +1,4 @@
+// Kiểm thử quyền, dấu kiểm tra và cập nhật đồng thời của hàng đợi tác nghiệp.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,6 +18,7 @@ const actors = {
   customer: { id: 13, role: "customer" },
 };
 
+// Tạo dữ liệu và kết nối giả cho các trường hợp schema sẵn sàng hoặc ghi thất bại.
 function fixture({ ready = true, failInsert = false } = {}) {
   const records = { order: new Set(["1"]), review: new Set(["1", "2"]) };
   const checks = new Map();
@@ -131,3 +133,4 @@ test("failed save leaves the item unchecked and missing migration disables queue
   assert.deepEqual((await unavailable.request(counts, "admin")).body.data, { order: null, review: null });
   assert.equal(unavailable.queryCount(), 0);
 });
+// Kiểm thử quyền truy cập và ghi dấu kiểm tra đơn hàng, đánh giá.

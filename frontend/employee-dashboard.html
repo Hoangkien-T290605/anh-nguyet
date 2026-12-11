@@ -10,15 +10,14 @@
     <title>Tổng quan nhân viên | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="employee-dashboard">
+    <!-- Thông báo chờ xác minh quyền trước khi hiện khu vực nghiệp vụ. -->
     <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền Nhân viên...</div>
     <div id="admin-app" class="admin-app" hidden>
+      <!-- Thanh bên do JavaScript dựng theo quyền của tài khoản. -->
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column"><header id="admin-topbar" class="admin-topbar"></header>
-        <main id="admin-content" class="admin-content admin-operations-page">
-          <section class="admin-page-heading"><span>ĐIỀU HÀNH CỬA HÀNG</span><h1>Tổng quan Nhân viên</h1></section>
-          <p class="admin-products-message" data-employee-dashboard-message role="status" aria-live="polite">Đang tải thống kê...</p>
-          <section class="admin-stat-grid" data-employee-dashboard-metrics hidden aria-label="Thống kê vận hành"></section>
-        </main>
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
+        <main id="admin-content" class="admin-content"></main>
       </div>
     </div>
     <script src="./config.js"></script>

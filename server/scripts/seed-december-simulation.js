@@ -5,7 +5,7 @@ const path = require("node:path");
 const mysql = require("mysql2/promise");
 const { config } = require("dotenv");
 const {
-  BATCH, FIRST_DAY, LAST_DAY, sha256, simulationCondition, isSimulation, makeOrderIdentity, buildSimulationTimeline,
+  BATCH, FIRST_DAY, LAST_DAY, sha256, bulkOrderCondition, isSimulation, makeOrderIdentity, buildSimulationTimeline,
 } = require("../simulation-orders");
 const { hasRealClassifiedVariants, isAllowedVariantSelection, resolveSafeDefaultVariant } = require("../variant-cart-policy");
 
@@ -17,20 +17,24 @@ for (let time = Date.parse(FIRST_DAY); time <= Date.parse(LAST_DAY); time += 864
   days.push(new Date(time).toISOString().slice(0, 10));
 }
 
+// Chuẩn hóa kiểu ngày hoặc số trước khi lập dữ liệu ghi vào MySQL.
 function sqlDate(value) {
   return new Date(Date.parse(value) + timezoneOffset).toISOString().slice(0, 19).replace("T", " ");
 }
 
+// Chuẩn hóa kiểu ngày hoặc số trước khi lập dữ liệu ghi vào MySQL.
 function decimal(cents) {
   return (cents / 100).toFixed(2);
 }
 
+// Chuẩn hóa kiểu ngày hoặc số trước khi lập dữ liệu ghi vào MySQL.
 function toCents(value) {
   const cents = Math.round(Number(value) * 100);
   if (!Number.isSafeInteger(cents) || cents < 0) throw new Error("Giá hoặc phí vận chuyển không hợp lệ.");
   return cents;
 }
 
+// Lập chỉ mục các dòng theo trường chung để tra cứu khi lập kế hoạch.
 function group(rows, field) {
   const groups = new Map();
   for (const row of rows) {
@@ -41,6 +45,7 @@ function group(rows, field) {
   return groups;
 }
 
+// Tạo chuỗi giả ngẫu nhiên lặp lại được từ hạt giống mô phỏng.
 function randomFor(seed) {
   let state = parseInt(sha256(seed).slice(0, 8), 16) || 1;
   return () => {
@@ -51,6 +56,7 @@ function randomFor(seed) {
   };
 }
 
+// Chọn dữ liệu mô phỏng theo điều kiện nghiệp vụ và kế hoạch của đợt tạo.
 function weightedPick(values, weight, random) {
   let threshold = random() * values.reduce((sum, value) => sum + weight(value), 0);
   for (const value of values) {
@@ -60,6 +66,7 @@ function weightedPick(values, weight, random) {
   return values.at(-1);
 }
 
+// Chọn dữ liệu mô phỏng theo điều kiện nghiệp vụ và kế hoạch của đợt tạo.
 function pickPlacement(day, random) {
   const block = weightedPick([
     { start: 7, end: 10, weight: 18 },
@@ -71,6 +78,7 @@ function pickPlacement(day, random) {
   return new Date(Date.parse(day + "T00:00:00+07:00") + seconds * 1000).toISOString();
 }
 
+// Đọc dữ liệu nguồn cần dùng để kiểm chứng hoặc lập kế hoạch.
 function loadBackup(filename) {
   if (!filename) throw new Error("Cần --backup=<tệp .sql đã xác minh> khi áp dụng.");
   const resolved = fs.realpathSync(filename);
@@ -85,6 +93,7 @@ function loadBackup(filename) {
   return { path: resolved, sha256: expected, bytes: bytes.length };
 }
 
+// Đọc dữ liệu nguồn cần dùng để kiểm chứng hoặc lập kế hoạch.
 async function readInputs(db, apply) {
   const lock = apply ? " FOR UPDATE" : "";
   const read = async (sql) => (await db.query(sql))[0];
@@ -120,6 +129,7 @@ async function readInputs(db, apply) {
   };
 }
 
+// Chọn dữ liệu mô phỏng theo điều kiện nghiệp vụ và kế hoạch của đợt tạo.
 function chooseAccounts(data) {
   const users = [];
   const excluded = [];
@@ -147,6 +157,7 @@ function chooseAccounts(data) {
   return { users, excluded };
 }
 
+// Chọn dữ liệu mô phỏng theo điều kiện nghiệp vụ và kế hoạch của đợt tạo.
 function chooseVoucher(data, order, voucherUses, customerUses) {
   const { subtotal, customer, random, placedAt } = order;
   if (random() >= 0.28) return null;
@@ -172,6 +183,7 @@ function chooseVoucher(data, order, voucherUses, customerUses) {
   return { voucher, discount };
 }
 
+// Chuẩn bị kế hoạch đơn COD và cập nhật tồn kho để rà soát trước bước ghi.
 function makePlan(data, priorNote) {
   const { users, excluded } = chooseAccounts(data);
   const groupedOptions = group(data.options, "variant_id");
@@ -276,6 +288,7 @@ function makePlan(data, priorNote) {
   };
 }
 
+// Ghi nhận dữ liệu hiện tại cần bảo toàn khi bổ sung đơn mô phỏng.
 async function protectExistingRows(db, maxIds) {
   const views = [
     ["users", "*"], ["orders", "*"], ["order_items", "*"], ["product_reviews", "*"],
@@ -293,11 +306,13 @@ async function protectExistingRows(db, maxIds) {
   return hashes;
 }
 
+// Thêm một dòng bằng tham số truy vấn và trả mã để nối các bản ghi liên quan.
 async function insert(db, table, fields) {
   const [result] = await db.query("INSERT INTO ?? SET ?", [table, fields]);
   return result.insertId;
 }
 
+// Thực thi kế hoạch đã được kiểm chứng trong chế độ ghi.
 async function writePlan(db, data, plan) {
   const evidence = [];
   for (const variant of data.variants) {
@@ -353,10 +368,11 @@ async function writePlan(db, data, plan) {
   return evidence;
 }
 
+// Đối chiếu những bản ghi vừa tạo với các mục dự kiến trong kế hoạch.
 async function verifyWrites(db, data, plan, before) {
   const after = await protectExistingRows(db, before);
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error("Dữ liệu gốc thay đổi ngoài các trường tồn kho, rollback.");
-  const condition = simulationCondition("o");
+  const condition = bulkOrderCondition("o");
   const [byDay] = await db.query(`SELECT DATE(o.created_at) AS day, COUNT(*) AS n FROM orders o WHERE ${condition} GROUP BY DATE(o.created_at) ORDER BY day`);
   const [[sales]] = await db.query(`SELECT COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS value, SUM(voucher_code IS NOT NULL) AS vouchers FROM orders o WHERE ${condition}`);
   const [[lines]] = await db.query(`SELECT COUNT(*) AS line_count, COALESCE(SUM(oi.quantity),0) AS units, COUNT(DISTINCT oi.product_id) AS products,
@@ -404,6 +420,7 @@ async function verifyWrites(db, data, plan, before) {
   return { byDay, sales, lines, stock, possibleReviews, reviewStats, counts, reviewedRowsPreserved: after.product_reviews.count };
 }
 
+// Đọc tùy chọn và điều phối lập kế hoạch hoặc ghi đợt mô phỏng.
 async function main() {
   const args = process.argv.slice(2);
   if (args.some((arg) => !/^--(?:apply|backup=.+|prior-inbound-note=.+)$/.test(arg))) throw new Error("Tham số không hợp lệ.");
@@ -427,7 +444,7 @@ async function main() {
     }
     await db.query(apply ? "START TRANSACTION" : "START TRANSACTION READ ONLY");
     const data = await readInputs(db, apply);
-    [data.previousSimulatedVouchers] = await db.query(`SELECT customer_id,voucher_code FROM orders WHERE ${simulationCondition()} AND voucher_code IS NOT NULL`);
+    [data.previousSimulatedVouchers] = await db.query(`SELECT customer_id,voucher_code FROM orders WHERE ${bulkOrderCondition()} AND voucher_code IS NOT NULL`);
     const plan = makePlan(data, args.find((arg) => arg.startsWith("--prior-inbound-note="))?.slice(21));
     const sum = (values) => [...values].reduce((total, number) => total + Number(number), 0);
     const report = {

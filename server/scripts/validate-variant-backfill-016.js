@@ -12,15 +12,18 @@ const VARIANT_MIGRATION = "015_product_variants.sql";
 const LEGACY_HASH_SQL = "UNHEX(SHA2(_utf8mb4'variant-options:v1|', 256))";
 const runner = require("./apply-voucher-migrations-production");
 
+// Lấy giá trị tham số xác định chế độ kiểm tra và database đích.
 function argument(name) {
   const prefix = `--${name}=`;
   return process.argv.find((value) => value.startsWith(prefix))?.slice(prefix.length);
 }
 
+// Dừng kiểm tra khi phát hiện dữ liệu hoặc cấu hình ngoài dự kiến.
 function fail(message) {
   throw new Error(message);
 }
 
+// Xác minh database đích đáp ứng điều kiện của thao tác hiện tại.
 function validateTarget(mode, database) {
   // Chỉ chấp nhận database production đã định danh hoặc database test cô lập.
   if (mode === "production") {
@@ -34,6 +37,7 @@ function validateTarget(mode, database) {
   }
 }
 
+// Kiểm tra điều kiện của schema hoặc sản phẩm trước khi đánh giá backfill Variant.
 async function validateSchemaAndLedger(connection) {
   const migration014 = await runner.validatePreexistingMigration(
     connection,
@@ -50,6 +54,7 @@ async function validateSchemaAndLedger(connection) {
   if (migration015 !== "applied") fail("Cần ledger và schema migration 015 hợp lệ.");
 }
 
+// Kiểm tra điều kiện của schema hoặc sản phẩm trước khi đánh giá backfill Variant.
 async function validateProducts(connection) {
   const [[summary]] = await connection.execute(
     "SELECT COUNT(*) AS product_count, SUM(price < 0) AS negative_price_count FROM products",
@@ -60,6 +65,7 @@ async function validateProducts(connection) {
   return Number(summary.product_count);
 }
 
+// Thống kê Variant và tham chiếu của dữ liệu cũ để đối soát backfill.
 async function getVariantCounts(connection) {
   // So sánh từng Variant với chữ ký legacy để phát hiện dữ liệu không an toàn.
   const [[counts]] = await connection.execute(
@@ -107,6 +113,7 @@ async function getVariantCounts(connection) {
   };
 }
 
+// Thống kê Variant và tham chiếu của dữ liệu cũ để đối soát backfill.
 async function getLegacyVariantReferenceCount(connection) {
   const references = [
     ["cart_items", "variant_id"],
@@ -133,6 +140,7 @@ async function getLegacyVariantReferenceCount(connection) {
   return total;
 }
 
+// Điều phối các bước xác minh trước hoặc sau backfill trên đích đã kiểm tra.
 async function main() {
   const mode = argument("mode");
   const database = argument("database");

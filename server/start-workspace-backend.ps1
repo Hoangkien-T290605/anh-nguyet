@@ -10,6 +10,7 @@ if ($env:DB_NAME -ne $expectedDatabase -or $env:PORT -ne [string]$expectedPort) 
 
 Write-Output "BACKEND_STARTING database=$expectedDatabase port=$expectedPort"
 
+# Kiểm tra cổng đang nghe trước khi quyết định dùng lại hoặc khởi chạy Backend.
 function Test-BackendPortOpen {
   $client = [System.Net.Sockets.TcpClient]::new()
   $waitHandle = $null
@@ -44,6 +45,7 @@ if (Test-BackendPortOpen) {
       Write-Output "BACKEND_READY database=$expectedDatabase port=$expectedPort products=$($products.data.Count)"
       exit 0
     }
+    # Giữ lỗi health gần nhất để báo nguyên nhân nếu hết thời gian chờ.
     catch { $lastHealthError = $_.Exception.Message }
     Start-Sleep -Milliseconds 500
   }

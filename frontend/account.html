@@ -1,4 +1,3 @@
-<!-- Trang quản lý hồ sơ, địa chỉ giao hàng và lịch sử đơn của tài khoản. -->
 <!-- Trang tài khoản khách: hồ sơ, địa chỉ, đơn hàng và đánh giá của tài khoản hiện tại. -->
 <!doctype html>
 <html lang="vi">
@@ -11,8 +10,10 @@
   </head>
   <body data-page="account">
     <div class="site-shell">
+      <!-- Đầu trang dùng chung do JavaScript nạp, gồm điều hướng và tình trạng phiên. -->
       <div id="site-header"></div>
       <div id="page-content">
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main class="account-page">
           <div id="account-goc">
             <div class="account-loading-card">
@@ -22,6 +23,7 @@
           </div>
         </main>
       </div>
+      <!-- Vùng JavaScript dựng chân trang dùng chung của cửa hàng. -->
       <div id="footer-container"></div>
     </div>
     <script src="./config.js"></script>

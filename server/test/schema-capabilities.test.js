@@ -1,3 +1,4 @@
+// Kiểm thử khả năng tương thích của địa chỉ và đánh giá với các phiên bản schema.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { test } = require("node:test");
@@ -107,3 +108,4 @@ test("migrations 020 and 021 add both dialects idempotently without rewriting re
   assert.doesNotMatch(reviewMigration, /\bUPDATE\s+(?:product_reviews|danh_gia_san_pham)\b/i);
   assert.doesNotMatch(reviewMigration, /\bDELETE\s+FROM\s+(?:product_reviews|danh_gia_san_pham)\b/i);
 });
+// Kiểm thử phát hiện cột bắt buộc và tính năng tùy chọn của schema.

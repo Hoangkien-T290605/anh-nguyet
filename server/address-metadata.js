@@ -1,4 +1,6 @@
+// Chuẩn hóa dữ liệu địa chỉ giao hàng và hỗ trợ cập nhật từng phần.
 function resolveAddressMetadata(body = {}, existing = {}) {
+  // Duyệt các tên trường được chấp nhận và giữ giá trị cũ khi thiếu dữ liệu mới.
   const readText = (keys, previous) => {
     for (const key of keys) {
       if (typeof body[key] === "string") {
@@ -16,3 +18,4 @@ function resolveAddressMetadata(body = {}, existing = {}) {
 }
 
 module.exports = { resolveAddressMetadata };
+// Chuẩn hóa thông tin địa chỉ mở rộng và giữ dữ liệu khi sửa địa chỉ cũ.

@@ -1,3 +1,4 @@
+// Kiểm tra origin và tạo liên kết chấp nhận lời mời nhân viên.
 function resolveFrontendBaseUrl(configured, production = process.env.NODE_ENV === "production") {
   if (typeof configured !== "string" || !configured.trim()) {
     throw new Error(
@@ -29,6 +30,7 @@ function resolveFrontendBaseUrl(configured, production = process.env.NODE_ENV ==
   return base.origin;
 }
 
+// Tạo đường dẫn chấp nhận lời mời gắn với token được cấp.
 function createEmployeeInviteUrl(token, configured, production) {
   const baseUrl = resolveFrontendBaseUrl(configured, production);
   const inviteUrl = new URL("/employee-invite.html", baseUrl);
@@ -37,3 +39,4 @@ function createEmployeeInviteUrl(token, configured, production) {
 }
 
 module.exports = { createEmployeeInviteUrl, resolveFrontendBaseUrl };
+// Kiểm tra nguồn Frontend và tạo liên kết mời nhân viên.

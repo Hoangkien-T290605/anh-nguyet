@@ -17,13 +17,20 @@ const ADMIN_DESTINATIONS = new Set([
   "admin-employees.html",
 ]);
 
+// Kiểm tra thông tin đăng nhập và chuyển đến trang đúng vai trò.
 export function mountAdminLogin(expectedRole = "admin") {
   applyAdminTheme();
+  if (new URLSearchParams(window.location.search).get("passwordReset") === "1") {
+    const passwordResetStatus = document.getElementById("password-reset-success");
+    passwordResetStatus.textContent = "Đặt lại mật khẩu thành công. Vui lòng đăng nhập.";
+    passwordResetStatus.hidden = false;
+  }
   const form = document.getElementById("admin-login-form");
   const status = document.getElementById("admin-login-status");
   const submit = document.getElementById("admin-login-submit");
   let submitting = false;
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   const showMessage = (message) => {
     status.textContent = message;
     status.hidden = !message;

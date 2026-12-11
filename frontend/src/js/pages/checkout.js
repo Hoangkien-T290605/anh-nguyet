@@ -61,7 +61,7 @@ function removeOrderAttemptKey(key) {
     );
     if (saved?.key === key) sessionStorage.removeItem(ORDER_ATTEMPT_KEY);
   } catch {
-    /* Storage can be unavailable in private browser contexts. */
+    /* Trình duyệt có thể chặn vùng lưu trữ trong chế độ riêng tư. */
   }
 }
 
@@ -86,6 +86,7 @@ function formatVoucherExpiration(value) {
   }).format(date);
 }
 
+// Chuẩn bị các dòng sản phẩm và Variant cho yêu cầu tạo đơn.
 export function createCheckoutItems(currentCart) {
   const items = [];
   for (const [index, item] of currentCart.entries()) {
@@ -211,6 +212,7 @@ export async function mountCheckout() {
   let subtotal = 0;
   let quantityCount = 0;
 
+  // Nhận diện trạng thái giỏ để đối chiếu khi chuẩn bị gửi đơn.
   function currentCartSignature() {
     return JSON.stringify(cart.map((item) => ({
       product_id: Number(item.product_id ?? item._id ?? item.id),
@@ -246,6 +248,7 @@ export async function mountCheckout() {
 
   updateCartTotal();
 
+  // Đổi phần nhập địa chỉ được hiển thị theo cách giao hàng đang chọn.
   function hienThiBanDoDiaChi() {
     const hasCoords = addressDraft?.latitude != null &&
       addressDraft?.longitude != null &&
@@ -267,6 +270,7 @@ export async function mountCheckout() {
     </section>`;
   }
 
+  // Đổi phần nhập địa chỉ được hiển thị theo cách giao hàng đang chọn.
   function hienThiBieuMauDiaChi() {
     if (!addressFormOpen) return "";
     const d = addressDraft;
@@ -285,6 +289,7 @@ export async function mountCheckout() {
     </form>`;
   }
 
+  // Đổi phần nhập địa chỉ được hiển thị theo cách giao hàng đang chọn.
   function hienThiBieuMauKhach() {
     return `<form class="checkout-address-form" data-guest-address-form>
       <div class="checkout-address-form-grid">
@@ -300,6 +305,7 @@ export async function mountCheckout() {
     </form>`;
   }
 
+  // Đồng bộ trạng thái hộp thoại địa chỉ với lựa chọn trên trang thanh toán.
   function moPopupDiaChi({ guest = false, editing = null } = {}) {
     if (addressFormOpen) dongPopupDiaChi(false);
     addressFormOpen = true;
@@ -335,6 +341,7 @@ export async function mountCheckout() {
     });
   }
 
+  // Đồng bộ trạng thái hộp thoại địa chỉ với lựa chọn trên trang thanh toán.
   function dongPopupDiaChi(restoreScroll = true) {
     const dialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
     if (dialog?.open) dialog.close();
@@ -348,6 +355,7 @@ export async function mountCheckout() {
     if (restoreScroll) document.body.classList.remove("checkout-address-dialog-open");
   }
 
+  // Cập nhật ghim bản đồ từ tọa độ địa chỉ đang chọn.
   function capNhatGhimTuToaDo(latitude, longitude, centerMap = true) {
     addressDraft.latitude = Number(latitude.toFixed(7));
     addressDraft.longitude = Number(longitude.toFixed(7));
@@ -379,6 +387,7 @@ export async function mountCheckout() {
     });
   }
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   function hienThiThongBaoGPS(message) {
     const dialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
     const notice = dialog?.querySelector("[data-address-map-error]");
@@ -388,6 +397,7 @@ export async function mountCheckout() {
     }
   }
 
+  // Yêu cầu vị trí từ trình duyệt để hỗ trợ nhập địa chỉ giao hàng.
   function dinhViViTriHienTai() {
     if (!navigator.geolocation) {
       hienThiThongBaoGPS("Trình duyệt không hỗ trợ định vị GPS. Bạn vẫn có thể nhập địa chỉ thủ công.");
@@ -632,6 +642,7 @@ export async function mountCheckout() {
       .join("")}</div>`;
   }
 
+  // Chuẩn bị bản đồ và sự kiện chọn vị trí trong biểu mẫu địa chỉ.
   function khoiTaoBanDoDiaChi() {
     const element = root.ownerDocument.querySelector("[data-address-map]");
     if (!element) return;
@@ -709,6 +720,7 @@ export async function mountCheckout() {
   // Chỉ lọc nhãn hiển thị. Giỏ và dữ liệu gửi khi đặt đơn vẫn giữ SKU và Variant.
   function checkoutVariantDetails(sku, variantName, options) {
     const legacy = /^LEGACY-/i.test(String(sku || ""));
+    // Xác định địa chỉ được đánh dấu mặc định để ưu tiên chọn.
     const isDefault = (value) => /^(mặc định|default)$/i.test(String(value || "").trim());
     const choices = Array.isArray(options)
       ? options.filter((option) => !legacy || !isDefault(option.value))
@@ -748,8 +760,11 @@ export async function mountCheckout() {
         <div class="checkout-success-icon" aria-hidden="true">✓</div>
         <span class="account-eyebrow">ÁNH NGUYỆT COLLECTION</span>
         <h1>Đặt hàng thành công</h1>
-        <p class="checkout-success-order-id">Mã đơn hàng <strong>#${escapeHTML(createdOrder.id)}</strong></p>
+        <p class="checkout-success-order-id">Mã đơn hàng <strong>#<span data-created-order-code>${escapeHTML(createdOrder.id)}</span></strong></p>
         <p>Đơn hàng đang chờ cửa hàng xác nhận.</p>
+        ${createdAsGuest ? `<button type="button" class="account-sub-button checkout-success-copy" data-copy-order-code>Sao chép mã đơn hàng</button>
+          <p role="status" data-copy-order-status></p>
+          <p>Hãy lưu mã đơn hàng và dùng cùng số điện thoại đã đặt hàng để tra cứu.</p>` : ""}
         <div class="checkout-success-frame">
           <h2>Thông tin nhận hàng</h2>
           <strong>${escapeHTML(createdOrder.recipient_name || "")}</strong>
@@ -912,6 +927,7 @@ export async function mountCheckout() {
     hienThiTrangThanhToan();
   }
 
+  // Đối chiếu mã voucher với giỏ và điều kiện của phiên thanh toán.
   async function validateVoucherCode(code, { quiet = false } = {}) {
     if (isValidatingVoucher || isSubmitting) return false;
     const normalizedCode = String(code || "").trim();
@@ -1093,6 +1109,25 @@ export async function mountCheckout() {
     }
   });
   root.addEventListener("click", async (event) => {
+    // Chỉ sao chép mã đơn của lần đặt hàng này, giữ điện thoại ngoài liên kết tra cứu.
+    if (event.target.closest("[data-copy-order-code]") && createdAsGuest && createdOrder) {
+      const status = root.querySelector("[data-copy-order-status]");
+      try {
+        await navigator.clipboard.writeText(String(createdOrder.id));
+        status.textContent = "Đã sao chép mã đơn hàng.";
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(root.querySelector("[data-created-order-code]"));
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        // Trình duyệt có thể chặn Clipboard API ngoài ngữ cảnh bảo mật.
+        status.textContent = selection && document.execCommand("copy")
+          ? "Đã sao chép mã đơn hàng."
+          : "Hãy sao chép mã đơn hàng đang được chọn.";
+      }
+      return;
+    }
     const guestAddressAdd = event.target.closest("[data-address-add-guest]");
     if (guestAddressAdd) {
       moPopupDiaChi({ guest: true });

@@ -3,8 +3,10 @@ import { apiRequest } from "../services/api.js";
 import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readToken() { try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null")?.token || ""; } catch { return ""; } }
 
+// Gắn thao tác tìm kiếm và biểu mẫu danh mục vào trang quản trị.
 export async function mountAdminCategories() {
   const token = readToken();
   const search = document.querySelector("[data-category-search]");
@@ -21,11 +23,14 @@ export async function mountAdminCategories() {
   let managementEnabled = false;
   let debounce;
 
+  // Cập nhật thông báo và chọn mức ưu tiên phù hợp cho trình đọc màn hình.
   function show(text, error = false) { message.textContent = text; message.hidden = !text; message.classList.toggle("is-error", error); message.setAttribute("role", error ? "alert" : "status"); }
+  // Cập nhật khu vực danh mục từ dữ liệu hiện tại của trang.
   function render() {
     table.hidden = categories.length === 0;
     rows.innerHTML = categories.map((item) => `<tr><td><strong class="admin-category-name">${escapeHTML(item.name)}</strong></td><td>${escapeHTML(item.description || "—")}</td><td>${Number(item.product_count || 0).toLocaleString("vi-VN")}</td><td>${Number(item.active_product_count || 0).toLocaleString("vi-VN")}</td><td><div class="admin-row-actions"><button type="button" class="admin-customer-view" data-category-edit="${escapeHTML(item.id)}" ${!managementEnabled ? "disabled" : ""}>Sửa</button><button type="button" class="admin-review-action" data-category-delete="${escapeHTML(item.id)}" ${!managementEnabled || Number(item.product_count) ? "disabled" : ""} title="Danh mục phải không còn sản phẩm trước khi xóa">Xóa</button></div></td></tr>`).join("");
   }
+  // Lấy dữ liệu danh mục từ API để làm mới nội dung trang.
   async function load() {
     if (loading) return;
     loading = true; show("Đang tải danh mục...");
@@ -42,6 +47,7 @@ export async function mountAdminCategories() {
       if (error.status === 401) window.location.replace("admin-login.html?session=expired&returnTo=admin-categories.html");
     } finally { loading = false; }
   }
+  // Mở biểu mẫu danh mục theo chế độ tạo mới hoặc chỉnh sửa.
   function openForm(category = null) {
     form.reset(); form.elements.id.value = category?.id || ""; form.elements.name.value = category?.name || ""; form.elements.description.value = category?.description || "";
     document.querySelector("[data-category-dialog-title]").textContent = category ? "Chỉnh sửa danh mục" : "Thêm danh mục";

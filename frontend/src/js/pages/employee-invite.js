@@ -2,6 +2,7 @@
 import { apiRequest } from "../services/api.js";
 import { applyAdminTheme } from "../admin/shell.js";
 
+// Đọc mã mời từ URL và khởi tạo biểu mẫu chấp nhận lời mời.
 export async function mountEmployeeInvitation() {
   applyAdminTheme();
   const form = document.querySelector("[data-employee-invite-form]");

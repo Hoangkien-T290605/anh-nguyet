@@ -21,10 +21,12 @@ export async function mountCart() {
   let canhBaoDongBo = "";
   let daXacMinhTonKho = false;
 
+  // Tạo khóa dòng giỏ theo sản phẩm và Variant để phân biệt các phân loại.
   const cartKey = (item) => item.variant_id
       ? `variant:${String(item.variant_id)}`
       : `product:${String(item._id ?? item.id)}`;
 
+  // Bỏ qua dòng giỏ hàng thiếu dữ liệu cần thiết để thao tác.
   const matHangHopLe = (matHang) => {
     const soLuong = Number(matHang.quantity);
     const tonKho = Number(matHang.stock);

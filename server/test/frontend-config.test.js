@@ -1,3 +1,4 @@
+// Kiểm thử cách frontend xác định origin API khi triển khai và chạy cục bộ.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { test } = require("node:test");
@@ -9,6 +10,7 @@ const configSource = fs.readFileSync(
   "utf8",
 );
 
+// Chạy cấu hình Frontend với URL và cấu hình có sẵn do ca kiểm thử cung cấp.
 function resolveApiOrigin(pageUrl, existingConfig) {
   const window = {
     location: new URL(pageUrl),
@@ -33,3 +35,4 @@ test("explicit frontend API configuration is preserved", () => {
     "https://api.example",
   );
 });
+// Kiểm thử địa chỉ API mặc định và cấu hình Frontend tùy chỉnh.

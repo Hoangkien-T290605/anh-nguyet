@@ -1,6 +1,7 @@
 // Router chuyên trách cho Variant, thuộc tính động và các kiểm tra giỏ/đơn liên quan Variant.
-// Only a small HTTP 410 guard remains for legacy Combo URL prefixes.
+// Các đường dẫn Combo cũ trả HTTP 410 để báo tính năng đã ngừng phục vụ.
 const express = require("express");
+const { inventoryNoteForDisplay } = require("./simulation-orders");
 const crypto = require("node:crypto");
 const {
   hasRealClassifiedVariants,
@@ -16,6 +17,7 @@ const TABLES = {
   orders: ["order_items", "inventory_movements"],
 };
 
+// Mang mã lỗi nghiệp vụ từ khối xử lý đến nơi tạo phản hồi HTTP.
 class RouteError extends Error {
   constructor(status, message) {
     super(message);
@@ -23,6 +25,7 @@ class RouteError extends Error {
   }
 }
 
+// Thử lại có giới hạn khi SKU được tạo trùng chỉ mục duy nhất.
 async function insertVariantWithGeneratedSku(connection, variant) {
   const maxAttempts = 5;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -57,12 +60,14 @@ async function insertVariantWithGeneratedSku(connection, variant) {
   throw new RouteError(503, "Không thể cấp SKU duy nhất. Vui lòng thử lại.");
 }
 
+// Chặn mã ngoài miền số nguyên dương có thể biểu diễn chính xác trong JavaScript.
 function positiveId(value, label) {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1) throw new RouteError(400, `${label} không hợp lệ`);
   return parsed;
 }
 
+// Chuẩn hóa chuỗi đầu vào và áp dụng giới hạn độ dài của trường.
 function text(value, label, maximum, required = true) {
   if (typeof value !== "string") {
     if (!required && value == null) return null;
@@ -73,6 +78,7 @@ function text(value, label, maximum, required = true) {
   return result || null;
 }
 
+// Kiểm tra số tiền theo độ chính xác được chấp nhận trước khi lưu.
 function money(value, label) {
   if ((typeof value !== "string" && typeof value !== "number") ||
       !/^\d{1,10}(?:\.\d{1,2})?$/.test(String(value))) {
@@ -81,12 +87,14 @@ function money(value, label) {
   return String(value);
 }
 
+// Đổi tiền sang đơn vị nhỏ nhất bằng BigInt để tránh sai số khi đối chiếu.
 function moneyCents(value, label) {
   const normalized = money(value, label);
   const [whole, fraction = ""] = normalized.split(".");
   return BigInt(whole) * 100n + BigInt((fraction + "00").slice(0, 2));
 }
 
+// Chuẩn hóa giá trị cờ từ API thành 0 hoặc 1 để lưu MySQL.
 function booleanValue(value, label) {
   if (value !== true && value !== false && value !== 0 && value !== 1) {
     throw new RouteError(400, `${label} không hợp lệ`);
@@ -137,6 +145,7 @@ const VARIANT_DELETE_REQUIRED_COLUMNS = {
   inventory_movements: ["variant_id", "product_id"],
 };
 
+// Kiểm tra quan hệ cần thiết trước khi cho phép xóa Variant.
 async function assertVariantDeletionSchema(connection) {
   const tableNames = Object.keys(VARIANT_DELETE_REQUIRED_COLUMNS);
   const [columnRows] = await connection.execute(
@@ -203,6 +212,7 @@ async function assertVariantDeletionSchema(connection) {
   }
 }
 
+// Chọn thông báo xung đột theo ràng buộc bị trùng.
 function duplicateConflictMessage(error) {
   const details = `${error?.message || ""} ${error?.sqlMessage || ""}`;
   const key = /for key\s+['"`]([^'"`]+)['"`]/i.exec(details)?.[1]?.split(".").pop();
@@ -224,6 +234,7 @@ function duplicateConflictMessage(error) {
   }
 }
 
+// Chặn tạo trùng tổ hợp thuộc tính của cùng sản phẩm.
 async function assertVariantCombinationAvailable(connection, productId, combinationHash, hasOptions) {
   const [[existing]] = await connection.execute(
     `SELECT sku, is_default FROM product_variants
@@ -245,6 +256,7 @@ async function assertVariantCombinationAvailable(connection, productId, combinat
   );
 }
 
+// Kiểm tra các giá trị thuộc đúng nhóm thuộc tính của sản phẩm.
 function validateVariantOptionSelection(groups, pairs) {
   const activeGroupById = new Map(groups.map((group) => [group.id, group]));
   if (pairs.some((pair) => !activeGroupById.has(pair.groupId))) {
@@ -262,10 +274,12 @@ function validateVariantOptionSelection(groups, pairs) {
   return variantGroups;
 }
 
+// Biểu diễn tổ hợp lựa chọn thành khóa ổn định để đối chiếu.
 function lineHash(value) {
   return crypto.createHash("sha256").update(value, "utf8").digest();
 }
 
+// Tạo hoặc đối chiếu giá trị xác thực dùng cho giá và lựa chọn của dòng giỏ.
 function priceToken(userId, variantId, currentPrice) {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new RouteError(503, "Chưa cấu hình khóa xác nhận giá");
@@ -279,6 +293,7 @@ function priceToken(userId, variantId, currentPrice) {
   return `${payload}.${signature}`;
 }
 
+// Tạo hoặc đối chiếu giá trị xác thực dùng cho giá và lựa chọn của dòng giỏ.
 function verifyPriceToken(token, userId, variantId, currentPrice) {
   if (typeof token !== "string" || token.length > 2048) return false;
   const [payload, signature, extra] = token.split(".");
@@ -302,6 +317,7 @@ function verifyPriceToken(token, userId, variantId, currentPrice) {
   }
 }
 
+// Chuẩn hóa lỗi nghiệp vụ Variant trước khi trả phản hồi HTTP.
 function sendError(res, error, context) {
   if (error instanceof RouteError) {
     return res.status(error.status).json({ success: false, message: error.message });
@@ -332,6 +348,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
   let schemaStatus = new Map();
   let schemaStatusAt = 0;
 
+  // Chọn ảnh phù hợp từ dữ liệu Variant và sản phẩm.
   async function resolveVariantProductImage(executor, productId, image) {
     if (image == null || image === "") return null;
     const [[product]] = await executor.execute(
@@ -352,6 +369,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     throw new RouteError(400, "Ảnh Variant phải thuộc thư viện ảnh của chính sản phẩm");
   }
 
+  // Kiểm tra schema đáp ứng thao tác Variant hoặc tồn kho trước khi truy vấn.
   async function requireTables(tables, res) {
     try {
       const expired = Date.now() - schemaStatusAt > 30000;
@@ -385,6 +403,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   }
 
+  // Kiểm tra schema đáp ứng thao tác Variant hoặc tồn kho trước khi truy vấn.
   async function requireVariantInventory(res) {
     if (!(await requireTables([...TABLES.variants, "inventory_movements"], res))) return false;
     try {
@@ -411,6 +430,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   }
 
+  // Đọc các nhóm và giá trị lựa chọn để dựng cấu hình phân loại của sản phẩm.
   async function readVariantOptions(executor, variantIds) {
     if (!variantIds.length) return new Map();
     const [rows] = await executor.execute(
@@ -437,6 +457,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     return result;
   }
 
+  // Đọc các nhóm và giá trị lựa chọn để dựng cấu hình phân loại của sản phẩm.
   async function readProductOptionGroups(executor, productId, activeOnly = false) {
     const [attributeDefinitionTables] = await executor.execute(
       `SELECT TABLE_NAME FROM information_schema.TABLES
@@ -470,6 +491,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }));
   }
 
+  // Trả các Variant phục vụ lựa chọn phân loại trên trang sản phẩm.
   router.get("/api/products/:productId/variants", async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -506,6 +528,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+      // Đọc giỏ Variant theo phiên và đối chiếu thông tin sản phẩm hiện tại.
       router.get("/api/cart/variants", authenticate, async (req, res) => {
         if (!(await requireTables([...TABLES.variants, ...TABLES.cart], res))) return;
         try {
@@ -890,6 +913,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
         }
       });
 
+  // Đọc nhóm thuộc tính và giá trị được cấu hình cho sản phẩm.
   router.get("/api/admin/products/:productId/options", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -913,6 +937,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Tạo nhóm thuộc tính và các giá trị lựa chọn cho sản phẩm.
   router.post("/api/admin/products/:productId/options", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     let connection;
@@ -989,6 +1014,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Kiểm tra Variant phụ thuộc trước khi xóa nhóm thuộc tính.
   router.delete("/api/admin/options/:groupId", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     let connection;
@@ -1023,6 +1049,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Cập nhật thông tin nhóm và đồng bộ phần cấu hình liên quan.
   router.patch("/api/admin/options/:groupId", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     let connection;
@@ -1096,6 +1123,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Kiểm tra dữ liệu đầu vào trước khi bổ sung giá trị thuộc tính.
   router.post("/api/admin/options/:groupId/values", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -1116,6 +1144,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Cập nhật giá trị thuộc tính theo mã.
   router.patch("/api/admin/options/values/:valueId", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -1148,6 +1177,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Chỉ xóa giá trị thuộc tính nếu thỏa điều kiện tham chiếu.
   router.delete("/api/admin/options/values/:valueId", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -1170,6 +1200,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Lấy Variant và trạng thái quản trị của sản phẩm.
   router.get("/api/admin/products/:productId/variants", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     try {
@@ -1197,6 +1228,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Chỉ cho sửa trực tiếp giá của Variant mặc định đủ điều kiện.
   router.put("/api/admin/products/:productId/default-variant-price", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     let connection;
@@ -1316,6 +1348,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Kiểm tra tổ hợp, giá và thông tin Variant trước khi lưu.
   router.put("/api/admin/variants/:variantId", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     let connection;
@@ -1385,6 +1418,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Kiểm tra các tham chiếu đơn, giỏ và tồn trước khi xóa Variant.
   router.delete("/api/admin/variants/:variantId", authenticate, adminOnly, async (req, res) => {
     if (!(await requireTables(TABLES.variants, res))) return;
     let connection;
@@ -1568,6 +1602,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
     }
   });
 
+  // Trả nhật ký nhập xuất của Variant theo quyền tác nghiệp.
   router.get("/api/admin/variants/:variantId/movements", authenticate, staffOnly, async (req, res) => {
     if (!(await requireVariantInventory(res))) return;
     try {
@@ -1592,6 +1627,7 @@ function createVariantComboRouter({ pool, authenticate, adminOnly, staffOnly }) 
           product_id: Number(row.product_id),
           variant_id: Number(row.variant_id),
           order_item_id: row.order_item_id == null ? null : Number(row.order_item_id),
+          note: inventoryNoteForDisplay(row.note),
           quantity: Number(row.quantity),
           stock_before: Number(row.stock_before),
           stock_after: Number(row.stock_after),

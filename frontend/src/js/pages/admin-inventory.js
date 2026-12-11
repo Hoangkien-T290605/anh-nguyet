@@ -1,17 +1,21 @@
 // Trang quản lý tồn kho: tổng tồn và điều chỉnh nhập/xuất theo Variant.
 import { apiRequest } from "../services/api.js";
+import { formatVnd } from "../services/money.js";
 import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const PAGE_SIZE = 20;
 const MOVEMENT_LABELS = { inbound: "Nhập kho", outbound: "Xuất kho", sale: "Bán theo đơn" };
 const employeePortal = window.location.pathname.split("/").pop().startsWith("employee-");
+// Chuyển người dùng về cổng đăng nhập phù hợp khi thiếu phiên hợp lệ.
 function redirectToPortalLogin() { const file = window.location.pathname.split("/").pop(); window.location.replace((employeePortal ? "employee-login" : "admin-login") + ".html?session=expired&returnTo=" + encodeURIComponent(file)); }
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readToken() {
   try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null")?.token || ""; } catch { return ""; }
 }
 
+// Chuẩn bị bảng tồn kho và điều khiển nhập xuất theo quyền của phiên.
 export async function mountAdminInventory() {
   const token = readToken();
   const message = document.querySelector("[data-inventory-message]");
@@ -38,12 +42,14 @@ export async function mountAdminInventory() {
   let loading = false;
   let debounce;
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   function showMessage(text, error = false) {
     message.textContent = text;
     message.classList.toggle("is-error", error);
     message.setAttribute("role", error ? "alert" : "status");
   }
 
+  // Lấy dữ liệu tồn kho từ API để làm mới nội dung trang.
   async function load() {
     if (loading) return;
     loading = true;
@@ -107,7 +113,7 @@ export async function mountAdminInventory() {
           const optionText = Array.isArray(variant.options)
             ? variant.options.map((option) => `${option.name}: ${option.value}`).join(" · ")
             : "";
-          return `<tr><td>${escapeHTML(variant.sku)}${variant.is_default ? " · Mặc định" : ""}</td><td>${escapeHTML(optionText || "Không có thuộc tính")}</td><td>${Number(variant.price).toLocaleString("vi-VN")} đ</td><td>${Number(variant.stock).toLocaleString("vi-VN")}</td><td>${variant.is_active ? "Đang bán" : "Ngừng bán"}</td><td><div class="admin-row-actions"><button type="button" class="admin-customer-view" data-variant-adjust="${escapeHTML(variant.id)}" data-variant-sku="${escapeHTML(variant.sku)}" data-variant-stock="${Number(variant.stock)}" data-product-id="${escapeHTML(productId)}" ${!canAdjustVariants ? "disabled title='Cần áp dụng migration tồn kho Variant'" : ""}>Nhập / xuất</button><button type="button" class="admin-review-action" data-variant-history="${escapeHTML(variant.id)}" ${!canAdjustVariants ? "disabled" : ""}>Lịch sử</button></div></td></tr>`;
+          return `<tr><td>${escapeHTML(variant.sku)}${variant.is_default ? " · Mặc định" : ""}</td><td>${escapeHTML(optionText || "Không có thuộc tính")}</td><td>${formatVnd(variant.price)}</td><td>${Number(variant.stock).toLocaleString("vi-VN")}</td><td>${variant.is_active ? "Đang bán" : "Ngừng bán"}</td><td><div class="admin-row-actions"><button type="button" class="admin-customer-view" data-variant-adjust="${escapeHTML(variant.id)}" data-variant-sku="${escapeHTML(variant.sku)}" data-variant-stock="${Number(variant.stock)}" data-product-id="${escapeHTML(productId)}" ${!canAdjustVariants ? "disabled title='Cần áp dụng migration tồn kho Variant'" : ""}>Nhập / xuất</button><button type="button" class="admin-review-action" data-variant-history="${escapeHTML(variant.id)}" ${!canAdjustVariants ? "disabled" : ""}>Lịch sử</button></div></td></tr>`;
         }).join("") || '<tr><td colspan="6">Chưa có Variant.</td></tr>'}</tbody></table></div></td>`;
       } catch (error) {
         detailRow.innerHTML = `<td colspan="6"><p role="alert">${escapeHTML(error.message || "Không thể tải Variant.")}</p></td>`;

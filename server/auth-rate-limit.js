@@ -1,3 +1,4 @@
+// Middleware giới hạn yêu cầu xác thực theo khóa và cửa sổ thời gian.
 function createRateLimiter({
   windowMs,
   maxRequests,
@@ -60,3 +61,4 @@ function createRateLimiter({
 }
 
 module.exports = { createRateLimiter };
+// Giới hạn tần suất xác thực và dọn giới hạn đã hết hạn.

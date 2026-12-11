@@ -1,28 +1,55 @@
-// Dấu nhận diện đơn mô phỏng nằm trong cột request_fingerprint hiện có.
-// Checkout thật tạo fingerprint SHA-256 dạng hex và không thể trùng tiền tố này.
+// Tiền tố của đợt tạo dữ liệu lịch sử, dành cho đối soát nội bộ.
+// Fingerprint do checkout tạo là SHA-256 dạng hex.
 const { createHash } = require("node:crypto");
+const { orderSignatures } = require("./legacy-demo-orders.json");
 
 const BATCH = "anh-nguyet-sim-20261206";
 const PREFIX = BATCH + ":";
 const FIRST_DAY = "2026-12-06";
 const LAST_DAY = "2027-01-02";
 
+// Tạo hoặc đối chiếu dấu SHA-256 để xác minh nguồn dữ liệu.
 function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+// Nhận diện đơn mô phỏng theo dấu dữ liệu đã thống nhất để phục vụ đối soát.
 function isSimulation(fingerprint) {
   return typeof fingerprint === "string" && fingerprint.startsWith(PREFIX);
 }
 
-function simulationCondition(alias = "") {
+// Nhận diện đơn mô phỏng theo dấu dữ liệu đã thống nhất để phục vụ đối soát.
+function bulkOrderCondition(alias = "") {
   return `COALESCE(${alias ? alias + "." : ""}request_fingerprint LIKE '${PREFIX}%', FALSE)`;
 }
 
-function actualOrdersCondition(alias = "") {
-  return `NOT ${simulationCondition(alias)} AND ${alias ? alias + "." : ""}created_at <= CURRENT_TIMESTAMP`;
+const legacySignaturesSql = orderSignatures.map((signature) => {
+  if (!/^[a-f0-9]{64}$/.test(signature)) throw new Error("Dấu nguồn đơn trình diễn không hợp lệ");
+  return `'${signature}'`;
+}).join(", ");
+
+// Gắn nguồn riêng cho 48 đơn đã duyệt bằng mã đơn và fingerprint lưu từ checkout.
+// Một đơn mới trùng mã khi cài database khác sẽ không khớp dấu nguồn này.
+function legacyDemoOrderCondition(alias = "") {
+  const column = alias ? alias + "." : "";
+  return `COALESCE(SHA2(CONCAT(${column}id, ':', ${column}request_fingerprint), 256) IN (${legacySignaturesSql}), FALSE)`;
 }
 
+// Nhận diện đơn mô phỏng theo dấu dữ liệu đã thống nhất để phục vụ đối soát.
+function demoOrderCondition(alias = "") {
+  return `(${bulkOrderCondition(alias)} OR ${legacyDemoOrderCondition(alias)})`;
+}
+
+// Giữ nguyên ghi chú gốc trong nhật ký kho để đối soát đợt tạo dữ liệu.
+function inventoryNoteForDisplay(note) {
+  const batchNote = `[${BATCH}] `;
+  if (!note?.startsWith(batchNote)) return note;
+  const reason = note.slice(batchNote.length);
+  if (reason === "Nhập kho phục vụ đồ án") return "Nhập kho";
+  return /^Đơn hàng #\d+$/.test(reason) ? reason : note;
+}
+
+// Tạo các mã nhận diện nhất quán cho đơn mô phỏng.
 function makeOrderIdentity(accountId, date) {
   const hash = sha256(`${BATCH}:order:${accountId}:${date}`);
   return {
@@ -31,6 +58,7 @@ function makeOrderIdentity(accountId, date) {
   };
 }
 
+// Tạo các mốc xử lý có thứ tự cho đơn mô phỏng.
 function buildSimulationTimeline(placedAt, key, regionCode) {
   const orderTime = new Date(placedAt).getTime();
   const hash = sha256(key);
@@ -52,6 +80,6 @@ function buildSimulationTimeline(placedAt, key, regionCode) {
 }
 
 module.exports = {
-  BATCH, FIRST_DAY, LAST_DAY, sha256, isSimulation, simulationCondition, actualOrdersCondition,
-  makeOrderIdentity, buildSimulationTimeline,
+  BATCH, FIRST_DAY, LAST_DAY, sha256, isSimulation, bulkOrderCondition, inventoryNoteForDisplay,
+  legacyDemoOrderCondition, demoOrderCondition, makeOrderIdentity, buildSimulationTimeline,
 };

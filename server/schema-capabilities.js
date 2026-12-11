@@ -1,7 +1,9 @@
+// Phát hiện cột hỗ trợ địa chỉ, vận chuyển và đánh giá theo schema đang dùng.
 function hasColumns(actualColumns, requiredColumns) {
   return requiredColumns.every((column) => actualColumns.has(column));
 }
 
+// Kiểm tra khả năng đọc và lưu các trường địa chỉ theo phiên bản schema.
 function hasAddressMetadataColumns(actualColumns, localized = false) {
   return hasColumns(
     actualColumns,
@@ -11,6 +13,7 @@ function hasAddressMetadataColumns(actualColumns, localized = false) {
   );
 }
 
+// Kiểm tra khả năng đọc và lưu các trường địa chỉ theo phiên bản schema.
 function hasOrderShippingSnapshotColumns(actualColumns, localized = false) {
   return hasColumns(
     actualColumns,
@@ -20,6 +23,7 @@ function hasOrderShippingSnapshotColumns(actualColumns, localized = false) {
   );
 }
 
+// Xác định riêng khả năng đánh giá tài khoản, liên kết đơn và nhãn đánh giá mẫu.
 function getReviewSchemaCapabilities(actualColumns, localized = false) {
   return {
     accountReviews: hasColumns(
@@ -36,3 +40,4 @@ module.exports = {
   hasAddressMetadataColumns,
   hasOrderShippingSnapshotColumns,
 };
+// Xác định các tính năng được hỗ trợ theo cột thực tế của schema MySQL.

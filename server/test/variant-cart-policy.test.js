@@ -17,6 +17,7 @@ const {
   variantStockUpdateParams,
 } = require("../variant-cart-policy");
 
+// Nạp dịch vụ giỏ với vùng lưu trữ giả để kiểm tra hành vi phía trình duyệt.
 function loadCartService(storage = new Map([
   ["anh-nguyet-auth", "null"],
   ["anh-nguyet-cart", "[]"],
@@ -62,6 +63,7 @@ function loadCartService(storage = new Map([
   return { ...module.exports, storage };
 }
 
+// Nạp hàm dựng dữ liệu checkout từ nguồn Frontend cho ca kiểm thử.
 function loadCheckoutItemBuilder() {
   const checkoutPath = path.join(
     __dirname,
@@ -86,29 +88,7 @@ function loadCheckoutItemBuilder() {
   return module.exports;
 }
 
-function loadProductCard() {
-  const componentPath = path.join(
-    __dirname,
-    "..",
-    "..",
-    "frontend",
-    "src",
-    "js",
-    "components",
-    "product-card.js",
-  );
-  const source = fs.readFileSync(componentPath, "utf8")
-    .replace('import { getProductImageUrl } from "../services/api.js";', "const getProductImageUrl = () => null;")
-    .replace(/export function /g, "function ");
-  const module = { exports: {} };
-  vm.runInNewContext(
-    `${source}\nmodule.exports = { createProductCard, hasRealProductClassifications };`,
-    { module },
-    { filename: componentPath },
-  );
-  return module.exports;
-}
-
+// Tạo Variant với giá, tồn và trạng thái có thể thay đổi theo ca kiểm thử.
 function makeVariant({
   id,
   product_id = 7,
@@ -131,6 +111,7 @@ function makeVariant({
   };
 }
 
+// Mô phỏng truy vấn Variant và ghi giỏ tài khoản trong bộ nhớ.
 function makeCartPool(variants) {
   const state = { cart: [], insertCalls: [] };
   const activeTables = [
@@ -225,10 +206,13 @@ function makeCartPool(variants) {
   };
 }
 
+// Mở máy chủ kiểm thử với pool giả và đóng máy chủ sau ca kiểm thử.
 async function withCartServer(variants, callback) {
   const { pool, state } = makeCartPool(variants);
   const app = express();
+  // Giải mã phần thân JSON dùng chung cho các API nhận biểu mẫu.
   app.use(express.json());
+  // Gắn các API phân loại và truyền vào middleware xác thực, phân quyền hiện có.
   app.use(createVariantComboRouter({
     pool,
     authenticate(req, _res, next) {
@@ -256,6 +240,7 @@ async function withCartServer(variants, callback) {
   }
 }
 
+// Gửi yêu cầu cập nhật giỏ đến API để kiểm tra phản hồi thực tế.
 async function putCart(server, items) {
   return new Promise((resolve, reject) => {
     const request = http.request({
@@ -315,8 +300,9 @@ test("frontend cart merges the same Variant and keeps different Variant IDs sepa
   );
 });
 
-test("product cards show the add-to-cart label and do not classify LEGACY-only data", () => {
-  const { createProductCard, hasRealProductClassifications } = loadProductCard();
+test("product cards show the add-to-cart label and do not classify LEGACY-only data", async () => {
+  const { createProductCard, hasRealProductClassifications } =
+    await import("../../frontend/src/js/components/product-card.js");
   const markup = createProductCard({
     id: 7,
     name: "Test",

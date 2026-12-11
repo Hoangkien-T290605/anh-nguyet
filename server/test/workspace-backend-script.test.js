@@ -1,3 +1,4 @@
+// Kiểm tra các điều kiện nhận diện cổng, database và lỗi khởi động trong script VS Code.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { test } = require("node:test");
@@ -25,3 +26,4 @@ test("workspace startup preserves the last readiness error and disposes its wait
   assert.match(script, /Lỗi kiểm tra gần nhất: \$lastHealthError/);
   assert.match(script, /\$waitHandle\.Dispose\(\)/);
 });
+// Kiểm thử điều kiện sẵn sàng và xử lý cổng bận của tác vụ Backend.

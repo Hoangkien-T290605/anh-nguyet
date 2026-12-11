@@ -9,6 +9,7 @@ import {
   hasRealProductClassifications,
 } from "../components/product-card.js";
 
+// Phân biệt sản phẩm không tồn tại với các lỗi tải dữ liệu khác.
 class ProductNotFoundError extends Error {
   constructor() {
     super("Không tìm thấy sản phẩm này.");
@@ -16,6 +17,7 @@ class ProductNotFoundError extends Error {
   }
 }
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readAccountSession() {
   try {
     const session = JSON.parse(sessionStorage.getItem("anh-nguyet-auth") || "null");
@@ -142,7 +144,7 @@ export async function mountProductDetail() {
     showToast(`Giỏ hàng đã lưu trên thiết bị nhưng chưa đồng bộ tài khoản: ${event.detail?.message || "Vui lòng thử lại."}`);
   });
 
-  if (!id) {
+  if (!/^[1-9]\d{0,9}$/.test(id || "")) {
     const errorBox = document.createElement("div");
     errorBox.className = "detail-alert detail-error";
     errorBox.setAttribute("role", "alert");
@@ -154,8 +156,10 @@ export async function mountProductDetail() {
 
   try {
     const session = readAccountSession();
+    const productPath = `/products/${encodeURIComponent(id)}`;
+    // Tải các đánh giá được hiển thị của sản phẩm.
     const loadProductReviews = async () => {
-      const path = `/products/${encodeURIComponent(id)}/reviews`;
+      const path = `${productPath}/reviews`;
       if (!session) return apiRequest(path, { signal: AbortSignal.timeout(12000) }).catch(() => null);
       try {
         return await apiRequest(path, {
@@ -167,21 +171,30 @@ export async function mountProductDetail() {
         return apiRequest(path, { signal: AbortSignal.timeout(12000) }).catch(() => null);
       }
     };
+    // Đọc dữ liệu đánh giá của tài khoản hiện tại để xác định thao tác có thể làm.
     const loadOwnReview = async () => {
       if (!session) return null;
       try {
         return await apiRequest(
-          `/products/${encodeURIComponent(id)}/reviews/mine`,
+          `${productPath}/reviews/mine`,
           { headers: { Authorization: `Bearer ${session.token}` } },
         );
       } catch {
         return null;
       }
     };
-    const [productResponse, reviewResponse, ownReviewResponse] = await Promise.all([
-      apiRequest("/products", { signal: AbortSignal.timeout(12000) }),
+    // Các nguồn dữ liệu chỉ đọc có thể tải song song. Ảnh bìa vẫn dùng được khi gallery lỗi.
+    const [productResponse, reviewResponse, ownReviewResponse, variantResult, gallery, eligibility] = await Promise.all([
+      apiRequest(`/products?related_to=${encodeURIComponent(id)}`),
       loadProductReviews(),
       loadOwnReview(),
+      apiRequest(`${productPath}/variants`).then((result) => ({ result }), (error) => ({ error })),
+      apiRequest(`${productPath}/images`).catch(() => null),
+      session
+        ? apiRequest(`${productPath}/reviews/eligibility`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }).then((result) => ({ data: result.data }), (error) => ({ error: error.message }))
+        : null,
     ]);
     if (!Array.isArray(productResponse.data)) {
       throw new Error("Dữ liệu sản phẩm từ máy chủ không hợp lệ.");
@@ -192,15 +205,8 @@ export async function mountProductDetail() {
     const product = products.find((item) => String(item.id ?? item._id) === id);
     if (!product) throw new ProductNotFoundError();
 
-    let variants = [];
-    try {
-      const variantResponse = await apiRequest(`/products/${encodeURIComponent(id)}/variants`, {
-        signal: AbortSignal.timeout(12000),
-      });
-      if (Array.isArray(variantResponse.data)) variants = variantResponse.data;
-    } catch (error) {
-      if (error.code !== "VARIANT_SCHEMA_REQUIRED") throw error;
-    }
+    if (variantResult.error && variantResult.error.code !== "VARIANT_SCHEMA_REQUIRED") throw variantResult.error;
+    let variants = Array.isArray(variantResult.result?.data) ? variantResult.result.data : [];
     variants = variants.filter(
       (variant) => variant?.is_active !== false && variant?.is_active !== 0,
     );
@@ -219,9 +225,11 @@ export async function mountProductDetail() {
           variant.options.length > 0,
       );
     }
+    // Loại giá không hợp lệ trước khi dùng để hiển thị hoặc chọn Variant.
     const isValidPrice = (value) =>
       value !== null && value !== undefined && value !== "" &&
       Number.isFinite(Number(value)) && Number(value) >= 0;
+    // Đọc lượng tồn phù hợp với dữ liệu sản phẩm hoặc Variant hiện tại.
     const getStock = (value) => {
       return value !== null && value !== undefined && value !== "" &&
         Number.isSafeInteger(Number(value)) && Number(value) >= 0
@@ -285,6 +293,7 @@ export async function mountProductDetail() {
       : !hasValidStock ? "" : stock > 0 ? "in-stock" : "out-stock";
     const canPurchaseInitial = !requiresVariantSelection &&
       hasValidPrice && hasValidStock && stock > 0;
+    // Ghép giá trị thuộc tính thành nhãn mô tả Variant.
     const describeVariant = (variant) =>
       variant.options?.length
         ? variant.options.map((option) => option.value).join(" · ")
@@ -301,34 +310,15 @@ export async function mountProductDetail() {
         return `<button type="button" class="detail-variant-button ${Number(variant.id) === Number(selectedVariant?.id) ? "is-selected" : ""} ${isOutOfStock ? "is-out-of-stock" : ""}" data-product-variant="${Number(variant.id)}" aria-pressed="${Number(variant.id) === Number(selectedVariant?.id)}">${escapeHTML(describeVariant(variant))}${stockLabel}</button>`;
       }).join("")}</div></div>`
       : "";
-    let images = getProductImages(product);
-    try {
-      const gallery = await apiRequest(`/products/${encodeURIComponent(id)}/images`, {
-        signal: AbortSignal.timeout(12000),
-      });
-      if (Array.isArray(gallery.data) && gallery.data.length) {
-        images = getProductImages({ image: product.image, images: gallery.data });
-      }
-    } catch {
-      // API cũ hoặc migration chưa chạy: ảnh bìa từ products.image vẫn hoạt động.
-    }
+    const images = Array.isArray(gallery?.data) && gallery.data.length
+      ? getProductImages({ image: product.image, images: gallery.data })
+      : getProductImages(product);
     let selectedImageIndex = 0;
     const reviews = Array.isArray(reviewResponse?.data)
       ? reviewResponse.data
       : [];
-    let reviewEligibility = null;
-    let reviewEligibilityError = "";
-    if (session) {
-      try {
-        const eligibility = await apiRequest(
-          `/products/${encodeURIComponent(id)}/reviews/eligibility`,
-          { headers: { Authorization: `Bearer ${session.token}` } },
-        );
-        reviewEligibility = eligibility.data;
-      } catch (error) {
-        reviewEligibilityError = error.message || "Không thể kiểm tra điều kiện đánh giá.";
-      }
-    }
+    const reviewEligibility = eligibility?.data ?? null;
+    const reviewEligibilityError = eligibility?.error || "";
     const summary = reviewResponse?.summary || {};
     const rating = Number(summary.averageRating) || 0;
     const reviewCount = Number(summary.totalReviews) || 0;
@@ -381,8 +371,8 @@ export async function mountProductDetail() {
     root.innerHTML = `
       <section class="product-detail-content">
         <div class="detail-retry-vien-image">
-          <div class="detail-image-hop" id="detail-image-hop">${images.length ? `<img src="${escapeHTML(images[0])}" alt="${escapeHTML(product.name)}" id="detail-image" data-detail-image>` : '<div class="detail-image-placeholder-empty" aria-label="Không có ảnh sản phẩm"><span>✿</span><p>ÁNH NGUYỆT</p></div>'}</div>
-          ${images.length ? `<div class="detail-image-retry-small-list" aria-label="Ảnh sản phẩm">${images.map((image, index) => `<button type="button" class="detail-image-retry-small ${index === 0 ? "is-active" : ""}" data-image-index="${index}" aria-label="Xem hình ảnh ${index + 1}" aria-pressed="${index === 0}"><img src="${escapeHTML(image)}" alt="${escapeHTML(product.name)} ${index + 1}" data-detail-image></button>`).join("")}</div>` : ""}
+          <div class="detail-image-hop" id="detail-image-hop">${images.length ? `<img src="${escapeHTML(images[0])}" alt="${escapeHTML(product.name)}" id="detail-image" fetchpriority="high" data-detail-image>` : '<div class="detail-image-placeholder-empty" aria-label="Không có ảnh sản phẩm"><span>✿</span><p>ÁNH NGUYỆT</p></div>'}</div>
+          ${images.length ? `<div class="detail-image-retry-small-list" aria-label="Ảnh sản phẩm">${images.map((image, index) => `<button type="button" class="detail-image-retry-small ${index === 0 ? "is-active" : ""}" data-image-index="${index}" aria-label="Xem hình ảnh ${index + 1}" aria-pressed="${index === 0}"><img src="${escapeHTML(image)}" alt="${escapeHTML(product.name)} ${index + 1}" loading="lazy" decoding="async" data-detail-image></button>`).join("")}</div>` : ""}
         </div>
         <div class="detail-info">
           <p class="detail-eyebrow">ÁNH NGUYỆT COLLECTION</p><span class="detail-category">${escapeHTML(product.category || "Chưa phân loại")}</span><h1>${escapeHTML(product.name)}</h1>${productDetails.short_description ? `<p class="detail-short-description">${escapeHTML(productDetails.short_description)}</p>` : ""}
@@ -404,7 +394,7 @@ export async function mountProductDetail() {
             const media = Array.isArray(review.media)
               ? review.media.map(getReviewMedia).filter(Boolean)
               : [];
-            return `<article class="detail-rating-item" data-rating="${Number(review.rating) || 0}" data-rating-image="${media.length > 0}"><div class="detail-rating-heading"><div class="detail-rating-author"><strong>${escapeHTML(review.customer_name || review.customerName || review.name || "Khách hàng")}</strong>${review.is_sample ? '<span class="detail-review-sample-badge">Đánh giá mẫu</span>' : ""}</div>${review.created_at ? `<time>${new Date(review.created_at).toLocaleDateString("vi-VN")}</time>` : ""}</div>${renderStars(Number(review.rating) || 0)}${review.comment ? `<p class="detail-rating-comment">${escapeHTML(review.comment)}</p>` : ""}${media.length ? `<div class="review-media">${media.map((item, mediaIndex) => `<div class="review-media-item">${item.type === "video" ? `<video src="${escapeHTML(item.url)}" controls preload="metadata"></video>` : `<a href="${escapeHTML(item.url)}" target="_blank" rel="noreferrer" aria-label="Xem ảnh đánh giá"><img src="${escapeHTML(item.url)}" alt="Ảnh đánh giá ${mediaIndex + 1}" loading="lazy"></a>`}</div>`).join("")}</div>` : ""}</article>`;
+            return `<article class="detail-rating-item" data-rating="${Number(review.rating) || 0}" data-rating-image="${media.length > 0}"><div class="detail-rating-heading"><div class="detail-rating-author"><strong>${escapeHTML(review.customer_name || review.customerName || review.name || "Khách hàng")}</strong></div>${review.created_at ? `<time>${new Date(review.created_at).toLocaleDateString("vi-VN")}</time>` : ""}</div>${renderStars(Number(review.rating) || 0)}${review.comment ? `<p class="detail-rating-comment">${escapeHTML(review.comment)}</p>` : ""}${media.length ? `<div class="review-media">${media.map((item, mediaIndex) => `<div class="review-media-item">${item.type === "video" ? `<video src="${escapeHTML(item.url)}" controls preload="metadata"></video>` : `<a href="${escapeHTML(item.url)}" target="_blank" rel="noreferrer" aria-label="Xem ảnh đánh giá"><img src="${escapeHTML(item.url)}" alt="Ảnh đánh giá ${mediaIndex + 1}" loading="lazy"></a>`}</div>`).join("")}</div>` : ""}</article>`;
           })
           .join("")}</div>
         ${reviews.length ? "" : `<p class="detail-empty">${reviewResponse ? "Sản phẩm chưa có đánh giá của khách hàng." : "Không thể tải đánh giá sản phẩm."}</p>`}
@@ -675,6 +665,7 @@ export async function mountProductDetail() {
       <figure class="product-image-zoom-figure"><img data-zoom-image alt="Ảnh sản phẩm phóng to"><figcaption data-zoom-counter></figcaption></figure>
       <button type="button" class="product-image-zoom-nav product-image-zoom-next" data-zoom-next aria-label="Ảnh tiếp theo" ${images.length < 2 ? "hidden" : ""}>›</button>`;
     document.body.append(zoomDialog);
+    // Chọn ảnh sản phẩm cần hiển thị trong khung ảnh hoặc cửa sổ phóng to.
     const showProductImage = (requestedIndex) => {
       if (!images.length) return;
       const index = ((Math.trunc(requestedIndex) % images.length) + images.length) % images.length;
@@ -695,6 +686,7 @@ export async function mountProductDetail() {
         zoomDialog.querySelector("[data-zoom-counter]").textContent = `${index + 1} / ${images.length}`;
       }
     };
+    // Chọn ảnh sản phẩm cần hiển thị trong khung ảnh hoặc cửa sổ phóng to.
     const openProductZoom = (index) => {
       if (!images.length) return;
       showProductImage(index);

@@ -1,4 +1,3 @@
-<!-- Trang giỏ hàng, hiển thị các sản phẩm đã lưu trên trình duyệt/tài khoản. -->
 <!-- Trang giỏ hàng: hiển thị dòng Variant và cho phép điều chỉnh số lượng trước thanh toán. -->
 <!doctype html>
 <html lang="vi">
@@ -11,8 +10,10 @@
   </head>
   <body data-page="cart">
     <div class="site-shell">
+      <!-- Đầu trang dùng chung do JavaScript nạp, gồm điều hướng và tình trạng phiên. -->
       <div id="site-header"></div>
       <div id="page-content">
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main class="cart-page">
           <div class="cart-primary">
             <nav class="cart-breadcrumb" aria-label="Đường dẫn">
@@ -65,7 +66,7 @@
                 </div>
                 <div class="summary-row">
                   <span>Tạm tính</span>
-                  <strong id="cart-tam-tinh">0đ</strong>
+                  <strong id="cart-tam-tinh">0&nbsp;₫</strong>
                 </div>
                 <div class="summary-row">
                   <span>Phí vận chuyển</span>
@@ -74,7 +75,7 @@
                 <div class="summary-divider"></div>
                 <div class="summary-tong">
                   <span>Tổng tiền</span>
-                  <strong id="cart-tong">0đ</strong>
+                  <strong id="cart-tong">0&nbsp;₫</strong>
                 </div>
                 <button
                   id="checkout-button"
@@ -88,6 +89,7 @@
           </div>
         </main>
       </div>
+      <!-- Vùng JavaScript dựng chân trang dùng chung của cửa hàng. -->
       <div id="footer-container"></div>
     </div>
     <div

@@ -21,6 +21,7 @@ const requiredColumns = {
   inventory_movements: ["variant_id", "product_id"],
 };
 
+// Dựng dữ liệu tham chiếu dùng để kiểm tra ràng buộc xóa Variant.
 function makeReferenceRows() {
   return referenceConstraints.flatMap(([table, constraint]) => [
     {
@@ -44,6 +45,7 @@ function makeReferenceRows() {
   ]);
 }
 
+// Mô phỏng truy vấn và giao dịch của các nhánh xóa Variant.
 function makePool({
   variant = {
     id: 55,
@@ -146,9 +148,11 @@ function makePool({
   return { pool, state };
 }
 
+// Gọi API xóa Variant với dữ liệu giả của từng tình huống.
 async function requestDelete(options = {}) {
   const { pool, state } = makePool(options);
   const app = express();
+  // Gắn các API phân loại và truyền vào middleware xác thực, phân quyền hiện có.
   app.use(createVariantComboRouter({
     pool,
     authenticate(req, res, next) {

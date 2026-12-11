@@ -1,3 +1,4 @@
+// Cấu hình proxy tin cậy cho Express trước khi sử dụng địa chỉ IP của yêu cầu.
 function configureTrustedProxies(app, value = "") {
   const addresses = value
     .split(",")
@@ -9,3 +10,4 @@ function configureTrustedProxies(app, value = "") {
 }
 
 module.exports = { configureTrustedProxies };
+// Cấu hình proxy tin cậy cho Express để xác định địa chỉ nguồn của yêu cầu.

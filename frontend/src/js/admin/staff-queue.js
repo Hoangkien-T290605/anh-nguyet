@@ -1,3 +1,4 @@
+// Giao diện dấu kiểm tra đơn và đánh giá, đồng bộ bảng tác nghiệp với API.
 import { escapeHTML } from "../components/product-card.js";
 import { apiRequest } from "../services/api.js";
 
@@ -5,17 +6,15 @@ const refreshEvent = "anh-nguyet-staff-queue-refresh";
 const storageKey = "anh-nguyet-staff-queue-change";
 const refreshInterval = 15000;
 
+// Đăng ký hàm cập nhật giao diện khi một mục được đánh dấu đã kiểm tra.
 export function onStaffQueueRefresh(listener) {
   window.addEventListener(refreshEvent, listener);
-}
 
-export function startStaffQueueRefresh(refreshCounts) {
+  // Thông báo thay đổi để danh sách và số đếm cùng được cập nhật.
   function refreshLists() {
     if (!document.hidden) window.dispatchEvent(new Event(refreshEvent));
   }
 
-  onStaffQueueRefresh(refreshCounts);
-  void refreshCounts();
   const timer = window.setInterval(refreshLists, refreshInterval);
   document.addEventListener("visibilitychange", refreshLists);
   window.addEventListener("pageshow", (event) => {
@@ -27,6 +26,7 @@ export function startStaffQueueRefresh(refreshCounts) {
   window.addEventListener("beforeunload", () => window.clearInterval(timer), { once: true });
 }
 
+// Gửi dấu kiểm tra đến Backend và thông báo cho các màn hình liên quan.
 export async function markStaffCheck(path, id, token) {
   const result = await apiRequest(`/admin/${path}/${encodeURIComponent(id)}/staff-check`, {
     method: "PATCH",
@@ -42,6 +42,7 @@ export async function markStaffCheck(path, id, token) {
   return result.data;
 }
 
+// Dựng trạng thái kiểm tra và thông tin người xử lý để hiển thị trong danh sách hoặc chi tiết.
 export function renderStaffCheck(item, saving = false) {
   if (item.staff_check === undefined) return "";
   if (item.staff_check) return '<span class="admin-staff-check is-checked">Đã kiểm tra</span>';
@@ -49,6 +50,7 @@ export function renderStaffCheck(item, saving = false) {
     <button class="admin-customer-view" type="button" data-staff-check-id="${escapeHTML(item.id)}" ${saving ? "disabled" : ""}>${saving ? "Đang lưu..." : "Đánh dấu đã kiểm tra"}</button>`;
 }
 
+// Dựng trạng thái kiểm tra và thông tin người xử lý để hiển thị trong danh sách hoặc chi tiết.
 export function renderStaffCheckDetail(item, formatDate) {
   const check = item.staff_check;
   if (check === undefined) return "";
@@ -58,3 +60,4 @@ export function renderStaffCheckDetail(item, formatDate) {
     <div><span>Thời điểm kiểm tra</span><strong>${escapeHTML(formatDate(check.checked_at))}</strong></div>` : ""}
   </div>`;
 }
+// Đồng bộ dấu kiểm tra của nhân viên giữa các tab quản lý đơn và đánh giá.

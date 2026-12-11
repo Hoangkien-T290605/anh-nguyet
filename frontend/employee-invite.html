@@ -11,6 +11,7 @@
     <title>Chấp nhận lời mời Nhân viên | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="employee-invite">
+    <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
     <main class="admin-login-page">
       <section class="admin-login-card" aria-labelledby="employee-invite-heading">
         <a class="admin-login-logo" href="index.html" aria-label="Ánh Nguyệt - Trang chủ">
@@ -20,6 +21,7 @@
         <h1 id="employee-invite-heading">Tạo tài khoản Nhân viên</h1>
         <p class="admin-login-description">Thiết lập hồ sơ và mật khẩu riêng để chấp nhận lời mời.</p>
         <p data-employee-invite-status class="admin-message" role="status" aria-live="polite">Đang xác minh lời mời...</p>
+        <!-- Biểu mẫu gửi dữ liệu qua JavaScript sau khi kiểm tra các trường nhập. -->
         <form data-employee-invite-form class="admin-login-form" hidden>
           <label for="employee-invite-email">Email được mời</label>
           <input id="employee-invite-email" name="email" type="email" readonly />

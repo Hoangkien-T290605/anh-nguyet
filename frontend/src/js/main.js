@@ -28,6 +28,9 @@ if (currentPage === "home") {
 } else if (currentPage === "login" || currentPage === "register") {
   const { mountAuth } = await import("./pages/auth.js");
   mountAuth(currentPage);
+} else if (currentPage === "forgot-password") {
+  const { mountPasswordRecovery } = await import("./pages/forgot-password.js");
+  mountPasswordRecovery();
 } else if (currentPage === "account") {
   const { mountAccount } = await import("./pages/account.js");
   mountAccount();

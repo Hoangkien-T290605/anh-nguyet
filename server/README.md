@@ -51,3 +51,11 @@ Migration `014_employee_roles_and_accounts.sql` bổ sung role Employee, cờ tr
 ## Variant sản phẩm
 
 Backend quản lý Variant qua migration `015`–`018`; việc đọc trạng thái schema không tự áp dụng migration. Migration 017 chỉ tạo thuộc tính động Variant; không tạo bảng Combo. Migration 018 chỉ tạo cart/order/inventory theo Variant. Checkout xác minh lại Variant, giá và tồn kho trong transaction, lưu snapshot SKU/lựa chọn Variant trong đơn hàng và hoàn tồn theo đúng Variant khi hủy. Không còn API hoặc luồng Combo ghép nhiều sản phẩm.
+
+## Thời gian và số liệu đơn hàng
+
+API trả trạng thái nghiệp vụ lưu trong MySQL và `completed_at` khi có mốc hoàn thành hợp lệ trong `order_completion_dates`. Cửa hàng và cổng quản lý dùng cùng trạng thái và hiển thị ngày giờ theo `Asia/Ho_Chi_Minh`. Giá trị thời gian trong API dùng UTC.
+
+Đơn COD bắt đầu ở trạng thái `unpaid`. Khi đơn đang giao, Admin hoặc Nhân viên gửi `status: "completed"` cùng `cod_collected: true` để xác nhận đã giao và thu đủ tiền. Backend khóa bản ghi và ghi `completed`, `paid`, mốc hoàn thành khi schema hỗ trợ, cùng cập nhật lượt voucher trong một transaction. Yêu cầu lặp cho đơn đã hoàn thành và đã thanh toán chỉ trả lại trạng thái hiện có. Xác nhận vận hành được hiển thị qua trạng thái thanh toán. Chứng từ thực thu vẫn là dữ liệu đối soát riêng.
+
+Dashboard Admin dùng `total_completed_value` cho giá trị đơn hoàn thành theo ngày đặt. `demo_paid_value` là phần COD trình diễn đã thanh toán nằm trong tổng đó, gồm đợt 308 đơn tạo hàng loạt và 48 đơn cũ được duyệt. `confirmed_cod_amount` dựa trên chứng từ COD hợp lệ và loại cả hai nhóm trình diễn. Schema thiếu nguồn chứng từ trả `null` cho chỉ tiêu thực thu. Admin và Nhân viên xem số đơn hoàn thành và số đơn trình diễn đã thanh toán trong khoảng đang chọn.

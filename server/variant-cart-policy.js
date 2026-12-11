@@ -6,6 +6,7 @@ const LEGACY_EMPTY_OPTIONS_HASH = crypto
   .update("variant-options:v1|", "utf8")
   .digest();
 
+// Nhận diện Variant giữ để tương thích với sản phẩm chưa có phân loại thực.
 function isLegacyVariant(variant, hasOptionMappings) {
   const sku = String(variant?.sku || "");
   const canonicalLegacySku = `LEGACY-${variant?.product_id}`;
@@ -22,6 +23,7 @@ function isLegacyVariant(variant, hasOptionMappings) {
     legacyMigrationSignature;
 }
 
+// Xác định phân loại thực để áp dụng yêu cầu chọn Variant.
 function isRealClassifiedVariant(variant) {
   const optionCount = Number(
     variant?.option_count ?? variant?.options?.length ?? 0,
@@ -31,10 +33,12 @@ function isRealClassifiedVariant(variant) {
     optionCount > 0;
 }
 
+// Xác định phân loại thực để áp dụng yêu cầu chọn Variant.
 function hasRealClassifiedVariants(variants) {
   return variants.some(isRealClassifiedVariant);
 }
 
+// Kiểm tra Variant thuộc đúng sản phẩm và có thể được chọn.
 function isAllowedVariantSelection(variants, variantId) {
   const selected = variants.find(
     (variant) => Number(variant.id) === Number(variantId),
@@ -45,6 +49,7 @@ function isAllowedVariantSelection(variants, variantId) {
   );
 }
 
+// Chọn giá trị mặc định trong trường hợp có thể xác định duy nhất và an toàn.
 function resolveSafeDefaultVariant(variants) {
   if (hasRealClassifiedVariants(variants)) return null;
   const activeVariants = variants.filter(
@@ -71,6 +76,7 @@ function resolveSafeDefaultVariant(variants) {
   return variant;
 }
 
+// Chụp dữ liệu Variant, giá và thông tin cần thiết cho dòng đơn hàng.
 function createVariantOrderLine(variant, productId, quantity, options = null) {
   const numericProductId = Number(productId);
   const numericVariantId = Number(variant?.id);
@@ -109,6 +115,7 @@ function createVariantOrderLine(variant, productId, quantity, options = null) {
   };
 }
 
+// Chuẩn bị tham số cập nhật tồn theo số lượng và Variant của dòng đơn.
 function variantStockUpdateParams(variantId, quantity) {
   return [quantity, variantId, quantity];
 }

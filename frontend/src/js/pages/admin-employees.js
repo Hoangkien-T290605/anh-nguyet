@@ -13,28 +13,33 @@ const HISTORY_LABELS = {
   invitation_accepted: "Chấp nhận lời mời",
 };
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function session() {
   try { return JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch { return null; }
 }
 
+// Tạo giá trị mật khẩu tạm để điền vào biểu mẫu nhân viên.
 function makeTemporaryPassword() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
   const bytes = crypto.getRandomValues(new Uint8Array(20));
   return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
 }
 
+// Định dạng ngày trả về từ API để hiển thị trên trang.
 function formatDate(value) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("vi-VN");
 }
 
+// Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
 function showMessage(element, text, isError = false) {
   element.textContent = text;
   element.classList.toggle("is-error", isError);
   element.hidden = false;
 }
 
+// Gắn thao tác quản lý nhân viên, lời mời và lịch sử quyền.
 export async function mountAdminEmployees() {
   const auth = session();
   const search = document.querySelector("[data-employee-search]");
@@ -76,6 +81,7 @@ export async function mountAdminEmployees() {
   let employees = new Map();
   let grantCandidate = null;
 
+  // Đọc dữ liệu tương ứng từ API rồi đồng bộ phần quản lý nhân viên.
   async function loadEmployees() {
     message.textContent = "Đang tải nhân viên...";
     message.classList.remove("is-error");
@@ -122,6 +128,7 @@ export async function mountAdminEmployees() {
     }
   }
 
+  // Đọc dữ liệu tương ứng từ API rồi đồng bộ phần quản lý nhân viên.
   async function loadInvitations() {
     invitationMessage.textContent = "Đang tải lời mời...";
     invitationMessage.classList.remove("is-error");
@@ -155,6 +162,7 @@ export async function mountAdminEmployees() {
     }
   }
 
+  // Đọc dữ liệu tương ứng từ API rồi đồng bộ phần quản lý nhân viên.
   async function loadHistory() {
     historyMessage.textContent = "Đang tải lịch sử...";
     historyMessage.classList.remove("is-error");
@@ -179,6 +187,7 @@ export async function mountAdminEmployees() {
     }
   }
 
+  // Mở biểu mẫu với thông tin nhân viên được chọn.
   function openEdit(user) {
     editForm.reset();
     editForm.elements.id.value = user.id;

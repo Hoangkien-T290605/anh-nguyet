@@ -10,6 +10,7 @@
     <title>Đăng nhập quản trị | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="login">
+    <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
     <main class="admin-login-page">
       <section class="admin-login-card" aria-labelledby="admin-login-heading">
         <a class="admin-login-logo" href="index.html" aria-label="Ánh Nguyệt - Trang chủ">
@@ -19,11 +20,14 @@
         <h1 id="admin-login-heading">Đăng nhập Admin</h1>
         <p class="admin-login-description">Dành riêng cho tài khoản được cấp quyền quản trị.</p>
         <p id="admin-login-status" class="admin-message" role="alert" aria-live="polite" hidden></p>
+        <p id="password-reset-success" class="auth-success" role="status" hidden></p>
+        <!-- Biểu mẫu gửi dữ liệu qua JavaScript sau khi kiểm tra các trường nhập. -->
         <form id="admin-login-form" class="admin-login-form">
           <label for="admin-login-email">Email</label>
           <input id="admin-login-email" name="email" type="email" autocomplete="username" maxlength="150" required />
           <label for="admin-login-password">Mật khẩu</label>
           <input id="admin-login-password" name="password" type="password" autocomplete="current-password" required />
+          <a class="auth-recovery-link" href="forgot-password.html?from=admin">Quên mật khẩu?</a>
           <button id="admin-login-submit" class="admin-primary-button" type="submit">Đăng nhập</button>
         </form>
         <a class="admin-back-link" href="index.html">← Quay về cửa hàng</a>

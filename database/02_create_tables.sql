@@ -1,7 +1,7 @@
 -- Schema cài mới MySQL 8.4. Chọn database trống trước khi chạy.
--- Tổng hợp DDL đến 021; dữ liệu cấu hình và ledger được quản lý riêng.
+-- Tổng hợp DDL hiện hành, gồm mốc hoàn thành đơn và phiên bản phiên đăng nhập.
 
--- Tài khoản và trạng thái phân quyền khách hàng, nhân viên và Admin.
+-- Tài khoản, bcrypt hash, phân quyền và phiên bản JWT để thu hồi phiên sau khi đặt lại mật khẩu.
 CREATE TABLE `users` (
   `id` int NOT NULL AUTO_INCREMENT,
   `full_name` varchar(100) NOT NULL,
@@ -14,12 +14,14 @@ CREATE TABLE `users` (
   `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `role` enum('customer','employee','admin') NOT NULL DEFAULT 'customer',
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+-- Tăng phiên bản khi đặt lại mật khẩu để các JWT trước đó hết hiệu lực.
+  session_version INT UNSIGNED NOT NULL DEFAULT 0,
   must_change_password TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   UNIQUE KEY `email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Sản phẩm, giá và tồn kho tương thích với dữ liệu cũ.
+-- Danh mục hàng hóa, giá, trạng thái kinh doanh và tồn tương thích với dữ liệu cũ.
 CREATE TABLE `products` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `name` varchar(255) NOT NULL,
@@ -36,6 +38,7 @@ CREATE TABLE `products` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Địa chỉ giao hàng theo tài khoản, có khu vực và tọa độ khi được cung cấp.
 CREATE TABLE `user_addresses` (
   `id` int NOT NULL AUTO_INCREMENT,
   `user_id` int NOT NULL,
@@ -55,6 +58,7 @@ CREATE TABLE `user_addresses` (
   CONSTRAINT `fk_user_addresses_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Cấu hình ưu đãi, cửa sổ hiệu lực và các giới hạn áp dụng.
 CREATE TABLE `vouchers` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   code VARCHAR(40) NOT NULL,
@@ -84,7 +88,7 @@ CREATE TABLE `vouchers` (
   CONSTRAINT chk_vouchers_customer_limit CHECK (per_customer_limit IS NULL OR per_customer_limit > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Đơn COD giữ thông tin giao hàng, vận chuyển, voucher và khóa chống đặt trùng.
+-- Đơn COD, dữ liệu giao hàng chụp lúc đặt và khóa nhận diện yêu cầu lặp.
 CREATE TABLE `orders` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `customer_id` int DEFAULT NULL,
@@ -99,6 +103,7 @@ CREATE TABLE `orders` (
   `total_amount` decimal(14,2) NOT NULL,
   `status` enum('pending_confirmation','confirmed','preparing','shipping','completed','cancelled') NOT NULL DEFAULT 'pending_confirmation',
   `idempotency_key` char(36) DEFAULT NULL,
+-- Khóa nhận diện yêu cầu đặt đơn để xử lý lần gửi lại nhất quán.
   `request_fingerprint` char(64) DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -127,6 +132,17 @@ CREATE TABLE `orders` (
   CONSTRAINT chk_orders_discount_amount CHECK (discount_amount >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Mốc hoàn thành tách khỏi thời điểm cập nhật chung để dựng tiến trình và đối soát.
+CREATE TABLE `order_completion_dates` (
+  order_id BIGINT UNSIGNED NOT NULL,
+  completed_at TIMESTAMP(6) NOT NULL,
+  source ENUM('legacy_snapshot', 'status_transition') NOT NULL,
+  PRIMARY KEY (order_id),
+  CONSTRAINT fk_order_completion_dates_order
+    FOREIGN KEY (order_id) REFERENCES orders (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Phân loại của sản phẩm, với SKU duy nhất, giá riêng và lượng tồn.
 CREATE TABLE `product_variants` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   product_id INT UNSIGNED NOT NULL,
@@ -189,7 +205,7 @@ CREATE TABLE `order_items` (
   )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Đánh giá tài khoản và liên kết đơn tùy chọn, tách nhãn đánh giá mẫu.
+-- Đánh giá theo tài khoản, có thể gắn đơn đủ điều kiện và nhãn đánh giá mẫu.
 CREATE TABLE `product_reviews` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `product_id` int unsigned NOT NULL,
@@ -213,7 +229,7 @@ CREATE TABLE `product_reviews` (
   CONSTRAINT fk_product_reviews_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Giỏ sản phẩm legacy, giữ để tương thích với dữ liệu cũ.
+-- Giỏ theo mã sản phẩm dành cho dữ liệu tương thích cũ.
 CREATE TABLE `user_cart_items` (
   `user_id` int NOT NULL,
   `product_id` int unsigned NOT NULL,
@@ -227,6 +243,7 @@ CREATE TABLE `user_cart_items` (
   CONSTRAINT `chk_user_cart_quantity` CHECK ((`quantity` > 0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Cấu hình phí vận chuyển dùng chung và trạng thái phục vụ thanh toán COD.
 CREATE TABLE `shipping_configuration` (
   `id` tinyint unsigned NOT NULL,
   `flat_fee` decimal(12,2) DEFAULT NULL,
@@ -236,6 +253,7 @@ CREATE TABLE `shipping_configuration` (
   CONSTRAINT `chk_shipping_configuration_singleton` CHECK ((`id` = 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Ledger ghi phiên bản và SHA-256 của nguồn migration đã áp dụng.
 CREATE TABLE `schema_migrations` (
   `version` varchar(100) NOT NULL,
   `name` varchar(200) NOT NULL,
@@ -244,6 +262,7 @@ CREATE TABLE `schema_migrations` (
   PRIMARY KEY (`version`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Lượt dùng voucher theo đơn, gồm các trạng thái giữ, sử dụng và giải phóng lượt.
 CREATE TABLE `voucher_redemptions` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   voucher_id BIGINT UNSIGNED NOT NULL,
@@ -267,6 +286,7 @@ CREATE TABLE `voucher_redemptions` (
   KEY idx_voucher_redemptions_status (usage_status, voucher_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Danh mục giúp phân nhóm, tìm kiếm và lọc sản phẩm.
 CREATE TABLE `categories` (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   name VARCHAR(100) NOT NULL,
@@ -277,7 +297,7 @@ CREATE TABLE `categories` (
   UNIQUE KEY uq_categories_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Nhật ký tồn kho theo sản phẩm hoặc Variant và chi tiết đơn.
+-- Nhật ký nhập xuất, gồm thay đổi tồn theo Variant và liên kết đến đơn nếu có.
 CREATE TABLE `inventory_movements` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   product_id INT UNSIGNED NOT NULL,
@@ -316,6 +336,7 @@ CREATE TABLE `inventory_movements` (
     ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Thư viện ảnh bổ sung của sản phẩm, có thứ tự hiển thị được lưu.
 CREATE TABLE `product_images` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   product_id INT UNSIGNED NOT NULL,
@@ -331,6 +352,7 @@ CREATE TABLE `product_images` (
     FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Mã khu vực giao hàng, phí COD theo khu vực và trạng thái áp dụng.
 CREATE TABLE `shipping_regions` (
   id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
   region_code VARCHAR(32) NOT NULL,
@@ -345,6 +367,7 @@ CREATE TABLE `shipping_regions` (
   CONSTRAINT chk_shipping_regions_fee CHECK (fee IS NULL OR fee >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Lời mời nhân viên lưu hash token, thời hạn và trạng thái gửi hoặc chấp nhận.
 CREATE TABLE `employee_invitations` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   email VARCHAR(150) NOT NULL,
@@ -361,6 +384,7 @@ CREATE TABLE `employee_invitations` (
   accepted_at DATETIME NULL,
   revoked_at DATETIME NULL,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+-- Gom các lời mời đang chờ theo email để ràng buộc chỉ một lời mời đang chờ.
   pending_email VARCHAR(150) GENERATED ALWAYS AS (
     CASE WHEN status = 'pending' THEN email ELSE NULL END
   ) STORED,
@@ -377,6 +401,7 @@ CREATE TABLE `employee_invitations` (
     REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Nhật ký thao tác quyền nhân viên phục vụ đối soát quản trị.
 CREATE TABLE `employee_role_history` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   employee_user_id INT NOT NULL,
@@ -397,6 +422,7 @@ CREATE TABLE `employee_role_history` (
     REFERENCES employee_invitations (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Các nhóm lựa chọn dùng dựng tổ hợp phân loại cho sản phẩm.
 CREATE TABLE `product_option_groups` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   product_id INT UNSIGNED NOT NULL,
@@ -417,6 +443,7 @@ CREATE TABLE `product_option_groups` (
   CONSTRAINT chk_product_option_groups_active CHECK (is_active IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Các giá trị có thể chọn thuộc từng nhóm lựa chọn.
 CREATE TABLE `product_option_values` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   option_group_id BIGINT UNSIGNED NOT NULL,
@@ -439,6 +466,7 @@ CREATE TABLE `product_option_values` (
   CONSTRAINT chk_product_option_values_active CHECK (is_active IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Liên kết Variant với giá trị được chọn trong từng nhóm thuộc tính.
 CREATE TABLE `product_variant_option_values` (
   variant_id BIGINT UNSIGNED NOT NULL,
   option_value_id BIGINT UNSIGNED NOT NULL,
@@ -458,6 +486,7 @@ CREATE TABLE `product_variant_option_values` (
     ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Định nghĩa thuộc tính mô tả sản phẩm và kiểu dữ liệu đi kèm.
 CREATE TABLE `product_attribute_definitions` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   name VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci NOT NULL,
@@ -481,6 +510,7 @@ CREATE TABLE `product_attribute_definitions` (
   )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Các lựa chọn được phép cho thuộc tính dạng danh sách.
 CREATE TABLE `product_attribute_options` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   definition_id BIGINT UNSIGNED NOT NULL,
@@ -498,6 +528,7 @@ CREATE TABLE `product_attribute_options` (
   CONSTRAINT chk_product_attribute_options_active CHECK (is_active IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Liên kết danh mục với thuộc tính được dùng để cấu hình sản phẩm.
 CREATE TABLE `category_attribute_definitions` (
   category_id INT UNSIGNED NOT NULL,
   definition_id BIGINT UNSIGNED NOT NULL,
@@ -514,6 +545,7 @@ CREATE TABLE `category_attribute_definitions` (
   CONSTRAINT chk_category_attribute_definitions_required CHECK (is_required IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Giá trị thuộc tính thực tế của sản phẩm theo định nghĩa tương ứng.
 CREATE TABLE `product_attribute_values` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   product_id INT UNSIGNED NOT NULL,
@@ -550,7 +582,7 @@ CREATE TABLE `product_attribute_values` (
   )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Giỏ tài khoản theo Variant, tách các phân loại của cùng sản phẩm.
+-- Giỏ tài khoản tách dòng theo Variant để giữ chính xác lựa chọn phân loại.
 CREATE TABLE `cart_items` (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id INT NOT NULL,
@@ -583,6 +615,7 @@ CREATE TABLE `cart_items` (
   CONSTRAINT chk_cart_items_price CHECK (unit_price_snapshot >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Dấu kiểm tra đầu tiên của từng đơn hoặc đánh giá, độc lập với trạng thái nghiệp vụ.
 CREATE TABLE staff_queue_checks (
   check_kind ENUM('order','review') NOT NULL,
   target_id BIGINT UNSIGNED NOT NULL,

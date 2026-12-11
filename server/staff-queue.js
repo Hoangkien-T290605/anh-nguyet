@@ -6,10 +6,12 @@ const targets = {
 
 const checkColumns = "qc.reviewer_id, qc.reviewer_name, DATE_FORMAT(qc.checked_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS checked_at";
 
+// Tạo phép nối tới dấu kiểm tra theo loại và mã bản ghi.
 function queueJoin(kind, alias) {
   return ` LEFT JOIN staff_queue_checks qc ON qc.check_kind = '${kind}' AND qc.target_id = ${alias}.id`;
 }
 
+// Chuyển thông tin đã kiểm tra thành dữ liệu API dùng chung.
 function serializeCheck(row) {
   return row.checked_at == null ? null : {
     reviewer_id: Number(row.reviewer_id),
@@ -18,7 +20,9 @@ function serializeCheck(row) {
   };
 }
 
+// Giới hạn API đếm và đánh dấu hàng đợi cho tài khoản có quyền tác nghiệp.
 function registerStaffQueueRoutes(app, { pool, authenticate, staffOnly, isReady, reviewsEnabled }) {
+  // Đếm các mục chưa có dấu kiểm tra cho tài khoản tác nghiệp.
   app.get("/api/admin/staff-queue/counts", authenticate, staffOnly, async (_req, res) => {
     if (!isReady()) return res.json({ success: true, data: { order: null, review: null } });
     try {
@@ -37,6 +41,7 @@ function registerStaffQueueRoutes(app, { pool, authenticate, staffOnly, isReady,
   });
 
   for (const [kind, { source, path }] of Object.entries(targets)) {
+    // Lưu dấu kiểm tra theo loại và mã mục, giữ dấu đầu khi yêu cầu lặp.
     app.patch(`/api/admin/${path}/:id/staff-check`, authenticate, staffOnly, async (req, res) => {
       if (!isReady() || (kind === "review" && !reviewsEnabled())) {
         return res.status(503).json({ success: false, message: "Hàng đợi kiểm tra chưa sẵn sàng." });

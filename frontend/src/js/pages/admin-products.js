@@ -10,6 +10,7 @@ const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "i
 const ALLOWED_IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "gif"]);
 const FIXED_SALE_LOCATION = "Thành phố Cần Thơ";
 
+// Gửi các tệp ảnh được chọn lên API thư viện ảnh của sản phẩm.
 function uploadProductGallery(productId, files, token, onProgress) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
@@ -48,6 +49,7 @@ function uploadProductGallery(productId, files, token, onProgress) {
   });
 }
 
+// Chuẩn hóa chữ và khoảng trắng trước khi đối chiếu từ khóa.
 function normalizeText(value = "") {
   return String(value)
     .toLocaleLowerCase("vi")
@@ -57,10 +59,12 @@ function normalizeText(value = "") {
     .trim();
 }
 
+// Xác định mã sản phẩm từ dữ liệu của dòng đang thao tác.
 function getProductId(product) {
   return String(product.id ?? product._id ?? "");
 }
 
+// Chuyển đổi các thuộc tính chi tiết giữa biểu mẫu và dữ liệu sản phẩm.
 function parseProductDetails(productDetails) {
   if (typeof productDetails === "string") {
     try { productDetails = JSON.parse(productDetails); } catch { return {}; }
@@ -70,6 +74,7 @@ function parseProductDetails(productDetails) {
     : {};
 }
 
+// Chuyển đổi các thuộc tính chi tiết giữa biểu mẫu và dữ liệu sản phẩm.
 function collectProductDetails(form) {
   const details = {};
   form.querySelectorAll("[data-product-detail-key]").forEach((input) => {
@@ -101,6 +106,7 @@ function collectProductDetails(form) {
   return { details, error: "" };
 }
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readSession() {
   try {
     return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null");
@@ -109,6 +115,7 @@ function readSession() {
   }
 }
 
+// Khởi tạo quản lý sản phẩm, ảnh, phân loại và tìm kiếm trong danh mục.
 export async function mountAdminProducts() {
   const rowsNode = document.querySelector("[data-products-rows]");
   const tableWrap = document.querySelector("[data-products-table-wrap]");
@@ -165,6 +172,7 @@ export async function mountAdminProducts() {
   let variantGalleryError = "";
   let variantGalleryLoading = false;
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   function showMessage(text, isError = false) {
     message.textContent = text;
     message.hidden = !text;
@@ -172,6 +180,73 @@ export async function mountAdminProducts() {
     message.classList.toggle("is-error", isError);
   }
 
+  // Tải báo cáo bằng phiên của tab và lấy bộ lọc tại thời điểm gửi yêu cầu.
+  const exportDialog = document.querySelector("[data-export-dialog]");
+  const exportForm = exportDialog.querySelector("[data-export-form]");
+  const exportMessage = exportForm.querySelector("[data-export-message]");
+  const exportSubmit = exportForm.querySelector("[type=submit]");
+  const exportCancel = exportForm.querySelector("[data-export-cancel]");
+  function showExportMessage(text, isError = false) {
+    exportMessage.textContent = text;
+    exportMessage.hidden = !text;
+    exportMessage.classList.toggle("is-error", isError);
+  }
+  document.querySelector("[data-product-export]").addEventListener("click", () => {
+    exportForm.reset();
+    showExportMessage("");
+    exportDialog.showModal();
+  });
+  exportCancel.addEventListener("click", () => exportDialog.close());
+  exportDialog.addEventListener("cancel", (event) => {
+    if (exportSubmit.disabled) event.preventDefault();
+  });
+  exportForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (exportSubmit.disabled) return;
+    const values = new FormData(exportForm);
+    const sheets = values.getAll("sheets");
+    if (!sheets.length) {
+      showExportMessage("Vui lòng chọn ít nhất một sheet.", true);
+      return;
+    }
+    const scope = values.get("scope");
+    const params = new URLSearchParams({ scope, sheets: sheets.join(",") });
+    if (scope === "filtered") {
+      params.set("search", searchInput.value.trim());
+      params.set("category", categoryFilter.value);
+      params.set("status", statusFilter.value);
+    }
+    exportSubmit.disabled = exportCancel.disabled = true;
+    showExportMessage("Đang tạo file Excel…");
+    try {
+      const response = await apiRequest(`/admin/products/export?${params}`, {
+        headers: { Authorization: `Bearer ${session.token}` },
+        responseType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        signal: AbortSignal.timeout(120000),
+      });
+      const link = document.createElement("a");
+      const filename = /filename="(AnhNguyet_DanhSachSanPham_\d{4}-\d{2}-\d{2}\.xlsx)"/i
+        .exec(response.headers.get("Content-Disposition"))?.[1];
+      const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
+      const url = URL.createObjectURL(await response.blob());
+      link.href = url;
+      link.download = filename || `AnhNguyet_DanhSachSanPham_${today}.xlsx`;
+      document.body.append(link);
+      try { link.click(); } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      exportDialog.close();
+      showMessage("Đã xuất dữ liệu sản phẩm ra Excel.");
+    } catch (error) {
+      showExportMessage(error.status === 401 ? "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." :
+        error.message || "Không thể tải file Excel.", true);
+    } finally {
+      exportSubmit.disabled = exportCancel.disabled = false;
+    }
+  });
+
+  // Áp dụng từ khóa và bộ lọc danh mục trên dữ liệu sản phẩm đã tải.
   function getFilteredProducts() {
     const query = normalizeText(searchInput.value);
     const category = categoryFilter.value;
@@ -193,6 +268,7 @@ export async function mountAdminProducts() {
     });
   }
 
+  // Dựng lựa chọn danh mục cho trang quản trị sản phẩm.
   function renderCategories() {
     const selected = categoryFilter.value;
     const categories = [...new Set([...products.map((product) => product.category), ...managedCategories].filter(Boolean))]
@@ -206,6 +282,7 @@ export async function mountAdminProducts() {
       .join("");
   }
 
+  // Gắn ảnh dự phòng cho các phần tử ảnh không tải được.
   function bindImageFallbacks() {
     rowsNode.querySelectorAll("[data-admin-product-image]").forEach((image) => {
       image.addEventListener("error", () => {
@@ -215,6 +292,7 @@ export async function mountAdminProducts() {
     });
   }
 
+  // Dựng điều khiển phân trang từ trang hiện tại và số trang có dữ liệu.
   function renderPagination(totalItems) {
     const pageCount = Math.ceil(totalItems / PAGE_SIZE);
     pagination.hidden = pageCount <= 1;
@@ -228,6 +306,7 @@ export async function mountAdminProducts() {
       <button type="button" data-page-step="1" ${currentPage >= pageCount ? "disabled" : ""}>Trang sau</button>`;
   }
 
+  // Cập nhật khu vực sản phẩm từ dữ liệu hiện tại của trang.
   function render() {
     const filtered = getFilteredProducts();
     const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -264,6 +343,7 @@ export async function mountAdminProducts() {
     renderPagination(filtered.length);
   }
 
+  // Tải sản phẩm từ Backend rồi cập nhật danh sách và bộ lọc.
   async function loadProducts() {
     loading = true;
     showMessage("Đang tải danh sách sản phẩm...");
@@ -308,6 +388,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Giải phóng URL tạm của ảnh xem trước khi thay ảnh hoặc đóng biểu mẫu.
   function clearGalleryPreviews() {
     previewObjectUrls.forEach((url) => URL.revokeObjectURL(url));
     previewObjectUrls = [];
@@ -315,11 +396,13 @@ export async function mountAdminProducts() {
     galleryEmpty.hidden = false;
   }
 
+  // Giải phóng URL tạm của ảnh xem trước khi thay ảnh hoặc đóng biểu mẫu.
   function releaseCoverPreview() {
     if (coverPreviewObjectUrl) URL.revokeObjectURL(coverPreviewObjectUrl);
     coverPreviewObjectUrl = "";
   }
 
+  // Cập nhật khung xem trước từ ảnh đang được chọn hoặc ảnh đã lưu.
   function renderCoverPreview() {
     releaseCoverPreview();
     const selectedFile = coverFileInput.files?.[0];
@@ -347,6 +430,7 @@ export async function mountAdminProducts() {
       : "Ảnh chính hiện tại · ảnh tham khảo được lưu riêng và không ghi đè ảnh chính.";
   }
 
+  // Cập nhật khung xem trước từ ảnh đang được chọn hoặc ảnh đã lưu.
   function renderGallery() {
     galleryNote.classList.remove("is-error");
     const coverUrl = getProductImageUrl(form.elements.image.value);
@@ -369,6 +453,7 @@ export async function mountAdminProducts() {
     galleryNote.textContent = "Ảnh bìa được giữ riêng trong thông tin sản phẩm. Danh sách này chỉ lưu ảnh tham khảo; thay đổi thứ tự không đổi ảnh bìa.";
   }
 
+  // Đồng bộ ảnh bìa của biểu mẫu từ dữ liệu sản phẩm.
   function syncCoverFromProduct() {
     const productId = form.elements.id.value;
     if (productId) {
@@ -378,6 +463,7 @@ export async function mountAdminProducts() {
     renderGallery();
   }
 
+  // Lấy các ảnh đã lưu để hiển thị thư viện ảnh sản phẩm.
   async function loadGallery(productId) {
     currentGallery = [];
     if (!productId) { renderGallery(); return; }
@@ -391,6 +477,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Chuẩn bị biểu mẫu và dữ liệu ảnh của sản phẩm đang chỉnh.
   async function openForm(product = null) {
     clearGalleryPreviews();
     releaseCoverPreview();
@@ -443,6 +530,7 @@ export async function mountAdminProducts() {
     form.elements.name.focus();
   }
 
+  // Tìm mức giá hợp lệ thấp nhất trong danh sách Variant.
   function getLowestValidVariantPrice(variants) {
     const prices = (Array.isArray(variants) ? variants : [])
       .filter((variant) =>
@@ -454,6 +542,7 @@ export async function mountAdminProducts() {
     return prices.length ? Math.min(...prices) : null;
   }
 
+  // Đọc cấu hình Variant để xác định cách hiển thị và chỉnh giá sản phẩm.
   async function loadProductPriceConfiguration(product) {
     try {
       const result = await apiRequest(
@@ -518,6 +607,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Thu thập dữ liệu biểu mẫu, lưu sản phẩm và xử lý ảnh theo kết quả API.
   async function saveProduct(event) {
     event.preventDefault();
     if (saving || !form.reportValidity()) return;
@@ -670,12 +760,14 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Hiển thị phản hồi riêng trong khu vực quản lý Variant.
   function showVariantMessage(text, isError = false) {
     variantMessage.textContent = text;
     variantMessage.classList.toggle("is-error", isError);
     variantMessage.setAttribute("role", isError ? "alert" : "status");
   }
 
+  // Dựng các nhóm thuộc tính và giá trị đang dùng để cấu hình Variant.
   function renderOptionGroups() {
     const variantGroups = optionGroups.filter((group) => group.is_active && group.is_variant_option);
     optionGroupsNode.innerHTML = optionGroups.length
@@ -708,6 +800,7 @@ export async function mountAdminProducts() {
       </label>`).join("") : "<p>Thêm nhóm phân loại trước khi tạo phiên bản.</p>";
   }
 
+  // Dựng bảng Variant cùng giá, tồn kho và các thao tác có thể thực hiện.
   function renderVariants(variants) {
     variantRows.innerHTML = variants.length
       ? variants.map((variant) => {
@@ -779,6 +872,7 @@ export async function mountAdminProducts() {
     renderVariantImagePreview();
   }
 
+  // Cập nhật khung xem trước từ ảnh đang được chọn hoặc ảnh đã lưu.
   function renderVariantImagePreview() {
     const valueInput = document.querySelector("[data-variant-image-value]");
     const useMain = document.querySelector("[data-variant-use-main-checkbox]");
@@ -795,6 +889,7 @@ export async function mountAdminProducts() {
     if (url) preview.src = url;
   }
 
+  // Tải ảnh sản phẩm làm nguồn ảnh có thể chọn cho Variant.
   async function loadVariantGallery() {
     if (!selectedVariantProduct) return;
     variantGalleryLoading = true;
@@ -817,6 +912,7 @@ export async function mountAdminProducts() {
     if (managedVariants.length) renderVariants(managedVariants);
   }
 
+  // Chuẩn bị dữ liệu lựa chọn và Variant cho hộp thoại của sản phẩm đang chọn.
   async function loadVariantManager() {
     if (!selectedVariantProduct) return false;
     showVariantMessage("Đang tải phân loại...");
@@ -851,6 +947,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Chuẩn bị dữ liệu lựa chọn và Variant cho hộp thoại của sản phẩm đang chọn.
   async function openVariantManager(product) {
     selectedVariantProduct = { id: getProductId(product), name: product.name };
     managedVariants = [];
@@ -871,6 +968,7 @@ export async function mountAdminProducts() {
     await loadVariantManager();
   }
 
+  // Đồng bộ thao tác trên nhóm thuộc tính với biểu mẫu và API quản trị.
   async function editOptionGroup(groupId) {
     const group = optionGroups.find((item) => String(item.id) === String(groupId));
     if (!group) return;
@@ -893,6 +991,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Xử lý thao tác trên giá trị thuộc tính rồi cập nhật danh sách lựa chọn.
   async function addOptionValue(groupId) {
     const value = window.prompt("Tên lựa chọn");
     if (value === null) return;
@@ -913,6 +1012,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Đồng bộ thao tác trên nhóm thuộc tính với biểu mẫu và API quản trị.
   async function deleteOptionGroup(groupId) {
     if (!window.confirm("Xóa nhóm phân loại này? Chỉ xóa được khi chưa có Variant sử dụng.")) return;
     try {
@@ -926,6 +1026,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Xử lý thao tác trên giá trị thuộc tính rồi cập nhật danh sách lựa chọn.
   async function editOptionValue(valueId) {
     let value = null;
     for (const group of optionGroups) {
@@ -951,6 +1052,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Xử lý thao tác trên giá trị thuộc tính rồi cập nhật danh sách lựa chọn.
   async function deleteOptionValue(valueId) {
     if (!window.confirm("Xóa giá trị phân loại này? Chỉ xóa được khi chưa có Variant sử dụng.")) return;
     try {
@@ -964,6 +1066,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Đồng bộ thao tác trên nhóm thuộc tính với biểu mẫu và API quản trị.
   async function saveOptionGroup(event) {
     event.preventDefault();
     if (!selectedVariantProduct || !optionForm.reportValidity()) return;
@@ -996,6 +1099,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Thu thập tổ hợp và các giá trị cần thiết trước khi tạo Variant.
   async function saveNewVariant(event) {
     event.preventDefault();
     if (!selectedVariantProduct) return;
@@ -1063,6 +1167,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Yêu cầu xóa Variant và xử lý phản hồi về dữ liệu phụ thuộc.
   async function deleteVariant(event) {
     const button = event.target.closest("[data-delete-variant]");
     const variantRow = button?.closest("[data-update-variant]");
@@ -1098,6 +1203,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Gửi các trường Variant đã chỉnh sửa và đồng bộ dữ liệu trả về.
   async function updateVariant(event) {
     const button = event.target.closest("[data-save-variant]");
     const variantRow = button?.closest("[data-update-variant]");
@@ -1129,6 +1235,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Đổi trạng thái kinh doanh rồi cập nhật danh sách theo kết quả API.
   async function toggleAvailability(button) {
     const id = button.dataset.toggleProduct;
     const product = products.find((item) => getProductId(item) === id);
@@ -1157,6 +1264,7 @@ export async function mountAdminProducts() {
     }
   }
 
+  // Áp dụng kết quả xóa hoặc ngừng kinh doanh vào danh sách quản trị.
   async function deleteProduct(button) {
     const id = button.dataset.deleteProduct;
     const product = products.find((item) => getProductId(item) === id);

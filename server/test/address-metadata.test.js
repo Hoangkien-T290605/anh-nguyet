@@ -1,3 +1,4 @@
+// Kiểm thử giữ hoặc cập nhật các trường địa chỉ theo dữ liệu gửi đến.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { resolveAddressMetadata } = require("../address-metadata");
@@ -33,3 +34,4 @@ test("address metadata can be explicitly cleared and accepts legacy API aliases"
     },
   );
 });
+// Kiểm thử chuẩn hóa địa chỉ và giữ thông tin mở rộng khi cập nhật.

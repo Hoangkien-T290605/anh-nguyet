@@ -1,25 +1,23 @@
 // Trang quản lý Voucher: tạo/sửa, kích hoạt và xem lịch sử sử dụng.
 import { apiRequest } from "../services/api.js";
-import { escapeHTML } from "../components/product-card.js";
+import { escapeHTML, formatPrice } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const PAGE_SIZE = 20;
 const STATUS_LABELS = { active: "Đang hoạt động", inactive: "Đã tạm ngừng", scheduled: "Sắp diễn ra", expired: "Đã hết hạn", exhausted: "Hết lượt" };
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readSession() {
   try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null"); } catch { return null; }
 }
 
-function formatPrice(value) {
-  const amount = Number(value);
-  return Number.isFinite(amount) ? new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(amount) : "—";
-}
-
+// Định dạng ngày trả về từ API để hiển thị trên trang.
 function formatDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(date);
 }
 
+// Đổi mốc thời gian từ API sang định dạng giá trị của ô nhập ngày giờ.
 function toDateInput(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -27,6 +25,7 @@ function toDateInput(value) {
   return local.toISOString().slice(0, 16);
 }
 
+// Gắn bộ lọc, biểu mẫu và thao tác quản trị voucher.
 export async function mountAdminVouchers() {
   const session = readSession();
   if (!session?.token) { window.location.replace("admin-login.html?returnTo=admin-vouchers.html"); return; }
@@ -52,12 +51,14 @@ export async function mountAdminVouchers() {
   let saving = false;
   let loading = false;
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   function setMessage(text, error = false) {
     message.textContent = text;
     message.classList.toggle("is-error", error);
     message.setAttribute("role", error ? "alert" : "status");
   }
 
+  // Cập nhật khu vực voucher từ dữ liệu hiện tại của trang.
   function render() {
     tableWrap.hidden = !vouchers.length;
     if (!vouchers.length) {
@@ -85,6 +86,7 @@ export async function mountAdminVouchers() {
     pagination.innerHTML = totalPages <= 1 ? "" : `<button type="button" data-voucher-page="-1" ${page <= 1 ? "disabled" : ""}>Trang trước</button><span>Trang ${page} / ${totalPages}</span><button type="button" data-voucher-page="1" ${page >= totalPages ? "disabled" : ""}>Trang sau</button>`;
   }
 
+  // Lấy dữ liệu voucher từ API để làm mới nội dung trang.
   async function load() {
     if (loading) return;
     loading = true;
@@ -113,6 +115,7 @@ export async function mountAdminVouchers() {
     render();
   }
 
+  // Chuẩn bị biểu mẫu theo loại ưu đãi và thời gian hiệu lực của voucher.
   function openForm(voucher = null) {
     form.reset();
     form.elements.id.value = voucher?.id || "";
@@ -135,6 +138,7 @@ export async function mountAdminVouchers() {
     dialog.showModal();
   }
 
+  // Điều chỉnh trường nhập theo loại và cách tính ưu đãi đang chọn.
   function updateTypeFields() {
     const percentage = form.elements.discount_type.value === "percentage";
     form.elements.discount_value.max = percentage ? "100" : "9999999999.99";

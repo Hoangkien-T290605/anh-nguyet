@@ -10,11 +10,15 @@
     <title>Kiểm duyệt đánh giá | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="employee-reviews">
+    <!-- Thông báo chờ xác minh quyền trước khi hiện khu vực nghiệp vụ. -->
     <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền Nhân viên...</div>
     <div id="admin-app" class="admin-app" hidden>
+      <!-- Thanh bên do JavaScript dựng theo quyền của tài khoản. -->
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
+        <!-- Thanh đầu trang hiển thị thông tin phiên và thao tác của cổng quản lý. -->
         <header id="admin-topbar" class="admin-topbar"></header>
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main id="admin-content" class="admin-content admin-reviews-page">
           <section class="admin-page-heading">
             <span>ĐIỀU HÀNH CỬA HÀNG</span>
@@ -60,6 +64,7 @@
         </main>
       </div>
     </div>
+    <!-- Hộp thoại được mở theo thao tác của người dùng và giữ cùng trang hiện tại. -->
     <dialog class="admin-review-dialog" data-review-dialog aria-labelledby="admin-review-dialog-title">
       <section class="admin-review-dialog-content">
         <header class="admin-review-dialog-heading">

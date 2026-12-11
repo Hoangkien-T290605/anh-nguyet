@@ -1,12 +1,13 @@
 // Cổng nhân viên tra cứu Voucher và điều kiện áp dụng.
 import { apiRequest } from "../services/api.js";
-import { escapeHTML } from "../components/product-card.js";
+import { escapeHTML, formatPrice as formatMoney } from "../components/product-card.js";
 
 const statusNames = { active: "Đang hoạt động", scheduled: "Chưa bắt đầu", expired: "Đã hết hạn", exhausted: "Hết lượt", inactive: "Tạm ngừng" };
 const pageSize = 20;
+// Định dạng ngày trả về từ API để hiển thị trên trang.
 const formatDate = (value) => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString("vi-VN"); };
-const formatMoney = (value) => Number(value).toLocaleString("vi-VN") + "đ";
 
+// Tải voucher và gắn điều khiển tra cứu cho cổng nhân viên.
 export async function mountEmployeeVouchers() {
   const search = document.querySelector("[data-employee-voucher-search]");
   const filter = document.querySelector("[data-employee-voucher-status]");
@@ -19,6 +20,7 @@ export async function mountEmployeeVouchers() {
     const result = await apiRequest("/employee/vouchers", { headers: { Authorization: "Bearer " + token } });
     const vouchers = Array.isArray(result.data) ? result.data : [];
     let currentPage = 1;
+    // Cập nhật khu vực voucher của cổng nhân viên từ dữ liệu hiện tại của trang.
     function render() {
       const q = search.value.trim().toLocaleLowerCase("vi");
       const list = vouchers.filter((v) => (!q || (v.code + " " + v.campaign_name).toLocaleLowerCase("vi").includes(q)) && (filter.value === "all" || v.status === filter.value));
@@ -42,6 +44,7 @@ export async function mountEmployeeVouchers() {
         <span>Trang ${currentPage} / ${pageCount}</span>
         <button type="button" data-voucher-page="1" ${currentPage === pageCount ? "disabled" : ""}>Trang sau</button>`;
     }
+    // Đưa phân trang về đầu khi thay điều kiện lọc.
     function resetPage() {
       currentPage = 1;
       render();

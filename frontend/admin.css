@@ -1,4 +1,5 @@
 /* Giao diện quản trị: bảng màu, bố cục, biểu mẫu và hộp thoại dùng chung. */
+/* Biến nền, chữ và màu nhấn mặc định của cổng quản lý. */
 :root {
   --admin-font-family: var(--font-sans, "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, "Noto Sans", Arial, sans-serif);
   --admin-display-font-family: var(--admin-font-family);
@@ -15,6 +16,7 @@
   --admin-shadow: 0 14px 36px #30243b0d;
 }
 
+/* Giá trị màu tương ứng khi dùng chế độ tối. */
 html[data-theme="dark"] {
   --admin-background: #211a29;
   --admin-surface: #2c2335;
@@ -59,6 +61,7 @@ body[data-admin-page]:not([data-admin-page="login"]) {
   overflow: hidden;
 }
 
+/* Bố cục các trang đăng nhập và màn hình kiểm tra quyền. */
 .admin-login-page,
 .admin-gate {
   min-height: 100vh;
@@ -215,6 +218,7 @@ html[data-theme="dark"] .admin-message {
   display: none !important;
 }
 
+/* Thanh điều hướng và các nhóm mục nghiệp vụ quản trị. */
 .admin-sidebar {
   position: relative;
   display: flex;
@@ -272,8 +276,8 @@ html[data-theme="dark"] .admin-message {
   flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
-  gap: 5px;
-  margin-top: 24px;
+  gap: 4px;
+  margin-top: 18px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -308,20 +312,21 @@ html[data-theme="dark"] .admin-message {
 
 .admin-nav-link {
   border: 1px solid transparent;
-  border-radius: 10px;
-  transition: color .18s ease, background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color .16s ease, border-color .16s ease;
 }
 
 .admin-nav-link:hover {
-  color: #fff;
-  background: #ffffff10;
+  background: #ffffff08;
 }
 
 .admin-nav-link[aria-current="page"] {
   color: #fff;
-  background: linear-gradient(105deg, #7548a8, #593581);
-  border-color: #ffffff14;
-  box-shadow: inset 3px 0 #c6a9e3, 0 5px 14px #160d1e30;
+  background: color-mix(in srgb, #c6a9e3 16%, #2b2035);
+  border-color: #c6a9e345;
+  box-shadow: inset 2px 0 #c6a9e3;
+  font-weight: 700;
 }
 
 .admin-nav-icon {
@@ -367,8 +372,8 @@ html[data-theme="dark"] .admin-message {
   align-items: center;
   position: relative;
   min-width: 0;
-  gap: 10px;
-  padding: 10px 8px 12px;
+  gap: 8px;
+  padding: 8px;
   background: #ffffff08;
   border: 1px solid #ffffff12;
   border-radius: 12px;
@@ -376,9 +381,9 @@ html[data-theme="dark"] .admin-message {
 
 .admin-account-settings {
   display: grid;
-  flex: 0 0 40px;
-  width: 40px;
-  height: 40px;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
   margin-left: auto;
   place-items: center;
   padding: 5px;
@@ -389,8 +394,8 @@ html[data-theme="dark"] .admin-message {
 }
 
 .admin-account-settings img {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   object-fit: contain;
 }
 
@@ -461,12 +466,12 @@ html[data-theme="dark"] .admin-message {
 
 .admin-sidebar-account-info strong {
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .admin-sidebar-account-info > span {
   color: #cfbddf;
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.25;
 }
 
@@ -553,6 +558,7 @@ html[data-theme="dark"] .admin-message {
   overflow: hidden;
 }
 
+/* Thanh đầu trang quản lý, thông tin phiên và thao tác nhanh. */
 .admin-topbar {
   position: relative;
   z-index: 5;
@@ -873,8 +879,17 @@ img.admin-topbar-account-avatar {
 }
 
 /* Bộ lọc và phần tổng quan chỉ dùng trên Dashboard. */
-.admin-dashboard-heading {
-  margin-bottom: 14px;
+.admin-dashboard-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 8px;
+}
+
+.admin-dashboard-toolbar .admin-dashboard-heading {
+  margin: 0;
 }
 
 .admin-dashboard-heading h1 {
@@ -885,17 +900,18 @@ img.admin-topbar-account-avatar {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 12px;
-  margin-bottom: 10px;
-  padding: 12px 15px;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0;
+  padding: 6px 9px;
   background: var(--admin-surface);
   border: 1px solid var(--admin-border);
-  border-radius: 12px;
+  border-radius: 10px;
 }
 
 .admin-dashboard-filter label {
   display: grid;
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
   color: var(--admin-muted);
   font-size: 12px;
@@ -906,8 +922,8 @@ img.admin-topbar-account-avatar {
 .admin-dashboard-filter input {
   width: 100%;
   min-width: 0;
-  min-height: 42px;
-  padding: 8px 11px;
+  min-height: 34px;
+  padding: 4px 8px;
   color: var(--admin-text);
   background: var(--admin-surface);
   border: 1px solid var(--admin-border);
@@ -917,7 +933,7 @@ img.admin-topbar-account-avatar {
 }
 
 .admin-dashboard-period {
-  flex: 0 1 170px;
+  flex: 0 1 155px;
 }
 
 .admin-dashboard-custom-range {
@@ -929,16 +945,17 @@ img.admin-topbar-account-avatar {
 }
 
 .admin-dashboard-custom-range label {
-  flex: 0 1 150px;
+  flex: 0 1 140px;
 }
 
 .admin-dashboard-custom-range .admin-primary-button {
-  min-height: 42px;
+  min-height: 34px;
+  padding: 4px 12px;
   margin: 0;
 }
 
 .admin-dashboard-feedback {
-  margin: 0 0 17px;
+  margin: 0 0 12px;
   color: var(--admin-muted);
   font-size: 11px;
 }
@@ -957,36 +974,44 @@ html[data-theme="dark"] .admin-dashboard-feedback.is-error {
 
 .admin-stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 206px), 1fr));
-  gap: 14px;
-  margin-bottom: 18px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
 }
 
 .admin-stat-card {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: flex-start;
-  gap: 13px;
+  gap: 10px;
   min-width: 0;
-  padding: 19px 17px;
+  padding: 14px 12px;
   color: var(--admin-text);
   background: var(--admin-surface);
   border: 1px solid var(--admin-border);
-  border-radius: 14px;
-  box-shadow: 0 7px 22px #30243b0a;
+  border-radius: 12px;
 }
 
 /* PNG có nền sẵn nên đặt trực tiếp trong thẻ. */
 .admin-stat-icon {
   display: block;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
 }
 
-/* Thu phần đệm trong suốt của PNG để bốn hình có kích thước nhìn tương đương. */
-.admin-stat-icon:is([src$="icon_quan_ly_san_pham.png"], [src$="icon_quan_ly_don_hang.png"]) {
-  object-view-box: inset(21%);
+/* Cân phần đệm trong suốt của các PNG để hình có kích thước nhìn tương đương. */
+.admin-stat-icon[src$="icon_quan_ly_san_pham.png"] {
+  object-view-box: inset(22%);
+}
+
+.admin-stat-icon:is([src$="icon_quan_ly_don_hang.png"], [src$="icon_quan_ly_ton_kho.png"]) {
+  object-view-box: inset(19%);
+}
+
+.admin-stat-icon[src$="icon_quan_ly_danh_gia.png"] {
+  object-view-box: inset(14%);
 }
 
 .admin-stat-icon[src$="icon_tai_khoan.png"] {
@@ -1007,18 +1032,21 @@ html[data-theme="dark"] .admin-dashboard-feedback.is-error {
 .admin-stat-card > div {
   display: grid;
   min-width: 0;
-  gap: 5px;
+  align-content: start;
+  gap: 4px;
 }
 
 .admin-stat-card small {
+  min-block-size: 2lh;
   color: var(--admin-muted);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
 }
 
 .admin-stat-card-revenue {
-  background: color-mix(in srgb, var(--admin-primary) 7%, var(--admin-surface));
-  border-color: color-mix(in srgb, var(--admin-primary) 35%, var(--admin-border));
+  background: color-mix(in srgb, var(--admin-primary) 4%, var(--admin-surface));
+  border-color: color-mix(in srgb, var(--admin-primary) 20%, var(--admin-border));
 }
 
 .admin-stat-card strong {
@@ -1026,17 +1054,13 @@ html[data-theme="dark"] .admin-dashboard-feedback.is-error {
   font-weight: 750;
   font-variant-numeric: tabular-nums;
   color: var(--admin-text);
-  font-size: clamp(18px, 1.55vw, 23px);
+  font-size: clamp(18px, 1.55vw, 22px);
   line-height: 1.25;
-}
-
-.admin-stat-card-revenue strong {
-  white-space: nowrap;
 }
 
 .admin-stat-card > div > span {
   color: var(--admin-muted);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
@@ -1053,8 +1077,17 @@ html[data-theme="dark"] .admin-dashboard-feedback.is-error {
   color: var(--admin-text);
   background: var(--admin-surface);
   border: 1px solid var(--admin-border);
-  border-radius: 14px;
-  box-shadow: 0 7px 22px #30243b0a;
+  border-radius: 12px;
+}
+
+.admin-dashboard-chart-panel,
+.admin-dashboard-chart-grid.is-employee .admin-dashboard-status-panel {
+  display: grid;
+  grid-template-rows: auto minmax(228px, 1fr);
+}
+
+.admin-dashboard-chart-panel > header {
+  min-height: 41px;
 }
 
 .admin-dashboard-panel > header {
@@ -1093,6 +1126,10 @@ html[data-theme="dark"] .admin-dashboard-feedback.is-error {
 
 .admin-dashboard-status-panel {
   grid-column: 1 / -1;
+}
+
+.admin-dashboard-chart-grid.is-employee .admin-dashboard-status-panel {
+  grid-column: auto;
 }
 
 .admin-bar-chart {
@@ -1166,15 +1203,15 @@ html[data-theme="dark"] .admin-bar-chart.is-revenue .admin-chart-bar {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(25px, 6vw, 80px);
+  gap: clamp(14px, 3vw, 36px);
   padding: 8px 10px 15px;
 }
 
 .admin-status-donut {
   display: grid;
-  flex: 0 0 175px;
-  width: 175px;
-  height: 175px;
+  flex: 0 0 auto;
+  width: clamp(112px, 11vw, 168px);
+  aspect-ratio: 1;
   place-items: center;
   background: var(--admin-status-chart);
   border-radius: 50%;
@@ -1182,8 +1219,8 @@ html[data-theme="dark"] .admin-bar-chart.is-revenue .admin-chart-bar {
 
 .admin-status-donut > span {
   display: grid;
-  width: 112px;
-  height: 112px;
+  width: 68%;
+  aspect-ratio: 1;
   place-content: center;
   gap: 3px;
   text-align: center;
@@ -1203,8 +1240,9 @@ html[data-theme="dark"] .admin-bar-chart.is-revenue .admin-chart-bar {
 
 .admin-status-legend {
   display: grid;
-  width: min(360px, 100%);
-  gap: 10px;
+  width: min(320px, 100%);
+  min-width: 0;
+  gap: 7px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1361,6 +1399,10 @@ html[data-theme="dark"] .admin-dashboard-error {
   .admin-dashboard-data-grid {
     grid-template-columns: 1fr;
   }
+
+  .admin-dashboard-chart-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 720px) {
@@ -1387,20 +1429,8 @@ html[data-theme="dark"] .admin-dashboard-error {
     display: none;
   }
 
-  .admin-dashboard-period {
-    flex-basis: 100%;
-  }
-
   .admin-dashboard-custom-range label {
     flex: 1 1 130px;
-  }
-
-  .admin-dashboard-custom-range .admin-primary-button {
-    flex-basis: 100%;
-  }
-
-  .admin-dashboard-chart-grid {
-    grid-template-columns: 1fr;
   }
 
   .admin-dashboard-status-panel {
@@ -1520,6 +1550,7 @@ body[data-admin-page="shipping"] .admin-shipping-dialog footer .admin-primary-bu
   margin: 0;
 }
 
+/* Điều chỉnh bố cục vận chuyển theo chiều rộng màn hình. */
 @media (max-width: 600px) {
   body[data-admin-page="shipping"] .admin-shipping-heading {
     align-items: stretch;
@@ -1529,12 +1560,15 @@ body[data-admin-page="shipping"] .admin-shipping-dialog footer .admin-primary-bu
 
 @media (max-width: 520px) {
   .admin-stat-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
   .admin-stat-card {
-    padding: 14px;
+    grid-template-columns: 1fr;
+    align-content: start;
+    gap: 7px;
+    padding: 11px;
   }
 
   .admin-status-chart-layout {
@@ -1808,6 +1842,55 @@ body[data-admin-page="shipping"] .admin-shipping-dialog footer .admin-primary-bu
   min-height: 40px;
   margin: 0;
   white-space: nowrap;
+}
+
+/* Ghép nút xuất với nút thêm và dùng màu xanh lá có độ tương phản ở cả hai giao diện. */
+.admin-product-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+body[data-admin-page="products"] .admin-primary-button.admin-product-export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #fff;
+  background: #187443;
+  border-color: #187443;
+  white-space: nowrap;
+}
+
+body[data-admin-page="products"] .admin-primary-button.admin-product-export:hover:enabled {
+  background: #105a33;
+  border-color: #105a33;
+}
+
+.admin-product-export-dialog.admin-product-dialog {
+  width: min(480px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+.admin-product-export-dialog fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  color: var(--admin-text);
+}
+
+.admin-product-export-dialog legend { padding-inline: 5px; font-weight: 700; }
+.admin-product-export-dialog label { display: flex; align-items: center; gap: 8px; }
+.admin-product-export-dialog input { accent-color: #187443; flex: none; }
+
+@media (min-width: 601px) and (max-width: 1250px) {
+  .admin-products-toolbar .admin-product-toolbar-actions { grid-column: 1 / -1; }
 }
 
 .admin-products-message {
@@ -2147,6 +2230,7 @@ html[data-theme="dark"] .admin-product-featured {
   outline-offset: 1px;
 }
 
+/* Thông báo và phản hồi cập nhật trạng thái đơn hàng. */
 .admin-orders-feedback {
   margin: 0;
   color: var(--admin-muted);
@@ -2333,12 +2417,14 @@ html[data-theme="dark"] .admin-order-update-error {
   cursor: wait;
 }
 
+/* Điều chỉnh bố cục đơn hàng theo chiều rộng màn hình. */
 @media (max-width: 900px) {
   .admin-orders-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
+/* Điều chỉnh bố cục đơn hàng theo chiều rộng màn hình. */
 @media (max-width: 600px) {
   .admin-orders-toolbar {
     grid-template-columns: 1fr;
@@ -2792,19 +2878,6 @@ html[data-theme="dark"] .admin-reviews-feedback.is-error {
   color: var(--admin-muted);
 }
 
-.admin-reviews-page .admin-review-heading > div span.admin-review-sample-badge,
-.admin-reviews-page .admin-review-detail-meta > div > strong .admin-review-sample-badge {
-  display: inline-flex;
-  margin-left: 5px;
-  padding: 3px 7px;
-  color: #66507a;
-  background: #f0eaf5;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 750;
-  white-space: nowrap;
-}
-
 .admin-review-status {
   flex: 0 0 auto;
   padding: 5px 8px;
@@ -3072,6 +3145,7 @@ html[data-theme="dark"] .admin-review-status.is-hidden {
   height: 120px;
 }
 
+/* Điều chỉnh bố cục đánh giá theo chiều rộng màn hình. */
 @media (max-width: 720px) {
   .admin-reviews-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3082,6 +3156,7 @@ html[data-theme="dark"] .admin-review-status.is-hidden {
   }
 }
 
+/* Điều chỉnh bố cục đánh giá theo chiều rộng màn hình. */
 @media (max-width: 520px) {
   .admin-reviews-toolbar {
     grid-template-columns: 1fr;
@@ -3396,12 +3471,14 @@ html[data-theme="dark"] .admin-reviews-limit-note.is-error {
   font-weight: 700;
 }
 
+/* Điều chỉnh bố cục đánh giá theo chiều rộng màn hình. */
 @media (max-width: 900px) {
   .admin-review-summary {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
+/* Điều chỉnh bố cục đánh giá theo chiều rộng màn hình. */
 @media (max-width: 520px) {
   .admin-review-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3642,12 +3719,14 @@ html[data-theme="dark"] .admin-reviews-limit-note.is-error {
   padding-inline: 15px;
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (max-width: 850px) {
   .admin-products-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (max-width: 520px) {
   .admin-product-details-fields {
     grid-template-columns: 1fr;
@@ -3720,6 +3799,7 @@ html[data-theme="dark"] .admin-reviews-limit-note.is-error {
   outline-offset: 1px;
 }
 
+/* Thông báo trạng thái từ biểu mẫu và danh sách voucher. */
 .admin-vouchers-message {
   margin: 12px 0;
   color: var(--admin-muted);
@@ -3863,10 +3943,12 @@ html[data-theme="dark"] .admin-voucher-status.is-scheduled { color: #d8c8ff; bac
 
 .admin-vouchers-pagination button:disabled { opacity: .55; cursor: wait; }
 
+/* Điều chỉnh bố cục voucher theo chiều rộng màn hình. */
 @media (max-width: 900px) {
   .admin-vouchers-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* Điều chỉnh bố cục voucher theo chiều rộng màn hình. */
 @media (max-width: 560px) {
   .admin-vouchers-toolbar,
   .admin-voucher-form-grid { grid-template-columns: 1fr; }
@@ -3950,12 +4032,6 @@ html[data-theme="dark"] .admin-voucher-status.is-scheduled { color: #d8c8ff; bac
   min-width: 0;
 }
 
-.admin-app .admin-nav-link > .admin-nav-icon {
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-}
-
 .admin-app .admin-nav-label {
   flex: 1 1 auto;
   min-width: 0;
@@ -3964,23 +4040,6 @@ html[data-theme="dark"] .admin-voucher-status.is-scheduled { color: #d8c8ff; bac
 
 .admin-app .admin-sidebar-bottom {
   min-width: 0;
-}
-
-.admin-app .admin-sidebar-account {
-  align-items: flex-start;
-}
-
-.admin-app .admin-sidebar-account-info {
-  flex: 1 1 0;
-  overflow: visible;
-}
-
-.admin-app .admin-sidebar-account-info strong,
-.admin-app .admin-sidebar-account-info > .admin-sidebar-account-role {
-  overflow: visible;
-  overflow-wrap: anywhere;
-  text-overflow: clip;
-  white-space: normal;
 }
 
 .admin-app .admin-signout,
@@ -4530,6 +4589,7 @@ html[data-theme="dark"] .admin-catalog-body [data-variant-message].is-error {
   background: #352629;
   color: #ffc2c2;
 }
+/* Điều chỉnh bố cục cấu hình phân loại theo chiều rộng màn hình. */
 @media (max-width: 720px) {
   .admin-catalog-dialog {
     width: calc(100vw - 16px);
@@ -4599,8 +4659,6 @@ html[data-theme="dark"] .admin-catalog-body [data-variant-message].is-error {
   .admin-combo-wide { grid-column: auto; }
 }
 .admin-module-card,
-.admin-stat-card,
-.admin-dashboard-panel,
 .admin-products-panel {
   border-radius: 16px;
   box-shadow: var(--admin-shadow);
@@ -4695,18 +4753,6 @@ body:is([data-admin-page="login"], [data-admin-page="employee-login"], [data-adm
   line-height: 1.55;
 }
 
-.admin-nav-link {
-  gap: 10px;
-  min-height: 44px;
-  padding-block: 7px;
-  font-weight: 600;
-}
-
-.admin-nav-link[aria-current="page"] {
-  font-weight: 750;
-}
-
-.admin-nav-count,
 .admin-staff-check {
   display: inline-flex;
   align-items: center;
@@ -4716,26 +4762,6 @@ body:is([data-admin-page="login"], [data-admin-page="employee-login"], [data-adm
   font-size: 12px;
   font-weight: 750;
   line-height: 1.4;
-}
-
-.admin-nav-count {
-  flex: 0 0 auto;
-  min-width: 24px;
-  background: #e9d3fb;
-  color: #4b2374;
-  font-variant-numeric: tabular-nums;
-}
-
-.admin-nav-count[hidden] {
-  display: none;
-}
-
-.admin-nav-count.is-empty {
-  background: #e9d3fb33;
-  color: #f3e8ff;
-}
-
-.admin-staff-check {
   color: var(--admin-accent-text);
   background: color-mix(in srgb, var(--admin-primary) 13%, var(--admin-surface));
 }
@@ -4931,6 +4957,7 @@ body[data-admin-page] dialog :is(.admin-product-form-actions, .admin-voucher-for
   gap: 8px;
 }
 
+/* Điều chỉnh bố cục sản phẩm theo chiều rộng màn hình. */
 @media (max-width: 600px) {
   .admin-content :is(.admin-products-toolbar, .admin-category-toolbar, .admin-orders-toolbar,
     .admin-customers-toolbar, .admin-reviews-toolbar, .admin-vouchers-toolbar, .admin-operations-toolbar) {

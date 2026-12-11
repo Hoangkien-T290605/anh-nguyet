@@ -4,8 +4,10 @@ import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const LIMIT = 20;
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readSession() { try { return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null"); } catch { return null; } }
 
+// Khởi tạo màn hình hồ sơ Admin và tải danh sách tài khoản quản trị.
 export async function mountAdminUsers() {
   const session = readSession();
   if (!session?.token) { window.location.replace("admin-login.html?returnTo=admin-admins.html"); return; }
@@ -21,6 +23,7 @@ export async function mountAdminUsers() {
   const usersPagination = document.querySelector("[data-admin-users-pagination]");
   const usersSearch = document.querySelector("[data-admin-users-search]");
   let page = 1, totalPages = 1, loading = false, profileSaving = false, passBusy = false, debounce;
+  // Định dạng ngày trả về từ API để hiển thị trên trang.
   const fmtDate = (value) => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString("vi-VN"); };
 
   try {
@@ -42,6 +45,7 @@ export async function mountAdminUsers() {
     return;
   }
 
+  // Tải danh sách tài khoản quản trị và cập nhật bảng.
   async function loadUsers() {
     if (loading) return; loading = true; usersMessage.textContent = "Đang tải tài khoản...";
     try {

@@ -10,8 +10,10 @@
   </head>
   <body data-page="checkout">
     <div class="site-shell">
+      <!-- Đầu trang dùng chung do JavaScript nạp, gồm điều hướng và tình trạng phiên. -->
       <div id="site-header"></div>
       <div id="page-content">
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main class="checkout-page">
           <div class="checkout-primary">
             <nav class="cart-breadcrumb" aria-label="Đường dẫn">
@@ -33,8 +35,10 @@
           </div>
         </main>
       </div>
+      <!-- Vùng JavaScript dựng chân trang dùng chung của cửa hàng. -->
       <div id="footer-container"></div>
     </div>
+    <!-- Hộp thoại được mở theo thao tác của người dùng và giữ cùng trang hiện tại. -->
     <dialog class="checkout-address-dialog" data-checkout-address-dialog aria-labelledby="checkout-address-dialog-title">
       <div class="checkout-address-dialog-shell">
         <header class="checkout-address-dialog-heading">

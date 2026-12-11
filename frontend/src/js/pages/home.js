@@ -2,7 +2,7 @@
 import { apiRequest, getProductImageUrl } from "../services/api.js";
 import { createProductSearchMatcher } from "../services/product-search.js";
 import { addToCart } from "../services/cart.js";
-import { hasRealProductClassifications } from "../components/product-card.js";
+import { formatPrice, hasRealProductClassifications } from "../components/product-card.js";
 
 const heroImageUrl = "./assets/header-panel.png";
 const decorationUrl = "./assets/icon-decoration.png";
@@ -46,11 +46,6 @@ function escapeHTML(value = "") {
         "'": "&#39;",
       })[character],
   );
-}
-
-// Hiển thị giá theo định dạng tiền tệ Việt Nam.
-function formatPrice(value) {
-  return `${Number(value || 0).toLocaleString("vi-VN")}đ`;
 }
 
 // Chọn biểu tượng theo nhóm sản phẩm.
@@ -167,6 +162,7 @@ function renderProducts() {
   capNhatNutTaiThem();
 }
 
+// Ẩn hoặc hiện nút tải thêm tùy số sản phẩm còn lại.
 function capNhatNutTaiThem() {
   const button = document.querySelector("[data-best-sellers-more]");
   if (!button) return;
@@ -177,6 +173,7 @@ function capNhatNutTaiThem() {
     : 'Xem tất cả <span aria-hidden="true">→</span>';
 }
 
+// Đọc danh mục dùng cho tìm kiếm trên trang chủ.
 async function loadAllProductsForSearch() {
   if (Array.isArray(allProducts)) return allProducts;
   if (!allProductsRequest) {
@@ -198,6 +195,7 @@ async function loadAllProductsForSearch() {
   return allProductsRequest;
 }
 
+// Áp dụng từ khóa vào dữ liệu danh mục hoặc chuyển tới trang tìm kiếm.
 async function handleHomeSearch(value) {
   searchTerm = value;
   if (searchTerm.trim() && !Array.isArray(allProducts)) {
@@ -218,6 +216,7 @@ async function handleHomeSearch(value) {
   renderProducts();
 }
 
+// Tải thêm sản phẩm bán chạy và nối vào danh sách đang hiển thị.
 async function loadMoreBestSellers() {
   if (loadingMoreBestSellers || !bestSellerHasMore || searchTerm.trim()) return;
   const button = document.querySelector("[data-best-sellers-more]");

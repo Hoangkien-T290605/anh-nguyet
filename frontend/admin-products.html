@@ -10,11 +10,15 @@
     <title>Quản lý sản phẩm | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="products">
+    <!-- Thông báo chờ xác minh quyền trước khi hiện khu vực nghiệp vụ. -->
     <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền quản trị...</div>
     <div id="admin-app" class="admin-app" hidden>
+      <!-- Thanh bên do JavaScript dựng theo quyền của tài khoản. -->
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
+        <!-- Thanh đầu trang hiển thị thông tin phiên và thao tác của cổng quản lý. -->
         <header id="admin-topbar" class="admin-topbar"></header>
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main id="admin-content" class="admin-content">
           <section class="admin-page-heading">
             <span>DANH MỤC KINH DOANH</span>
@@ -36,7 +40,13 @@
                   <option value="inactive">Ngừng kinh doanh</option>
                 </select>
               </label>
-              <button class="admin-primary-button admin-product-add" type="button" data-product-add>+ Thêm sản phẩm</button>
+              <div class="admin-product-toolbar-actions">
+                <button class="admin-primary-button admin-product-add" type="button" data-product-add>+ Thêm sản phẩm</button>
+                <button class="admin-primary-button admin-product-export" type="button" data-product-export>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v5h5M8 11l4 6m0-6-4 6m6-5h3m-3 4h3"/></svg>
+                  Xuất Excel
+                </button>
+              </div>
             </div>
             <p class="admin-products-message" data-products-message role="status" aria-live="polite">Đang tải sản phẩm...</p>
             <div class="admin-products-table-wrap" data-products-table-wrap hidden>
@@ -51,7 +61,35 @@
       </div>
     </div>
 
+    <!-- Chọn phạm vi và các sheet của báo cáo sản phẩm. -->
+    <dialog class="admin-product-dialog admin-product-export-dialog" data-export-dialog aria-labelledby="product-export-heading">
+      <form class="admin-product-form" data-export-form>
+        <div class="admin-product-dialog-heading"><h2 id="product-export-heading">Xuất dữ liệu sản phẩm</h2></div>
+        <fieldset>
+          <legend>Phạm vi xuất dữ liệu</legend>
+          <label><input type="radio" name="scope" value="all" checked /> Tất cả sản phẩm</label>
+          <label><input type="radio" name="scope" value="filtered" /> Sản phẩm theo bộ lọc hiện tại</label>
+          <label><input type="radio" name="scope" value="active" /> Sản phẩm đang kinh doanh</label>
+          <label><input type="radio" name="scope" value="inactive" /> Sản phẩm ngừng kinh doanh</label>
+        </fieldset>
+        <fieldset>
+          <legend>Nội dung xuất dữ liệu</legend>
+          <label><input type="checkbox" name="sheets" value="overview" checked /> Tổng quan</label>
+          <label><input type="checkbox" name="sheets" value="products" checked /> Sản phẩm</label>
+          <label><input type="checkbox" name="sheets" value="variants" checked /> Phân loại sản phẩm</label>
+          <label><input type="checkbox" name="sheets" value="categories" checked /> Danh mục</label>
+        </fieldset>
+        <p class="admin-products-message" data-export-message role="status" aria-live="polite" hidden></p>
+        <div class="admin-product-form-actions">
+          <button type="button" class="admin-secondary-button" data-export-cancel>Hủy</button>
+          <button type="submit" class="admin-primary-button admin-product-export">Xuất Excel</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Hộp thoại được mở theo thao tác của người dùng và giữ cùng trang hiện tại. -->
     <dialog class="admin-product-dialog" data-product-dialog aria-labelledby="product-dialog-heading">
+      <!-- Biểu mẫu gửi dữ liệu qua JavaScript sau khi kiểm tra các trường nhập. -->
       <form class="admin-product-form" data-product-form>
         <div class="admin-product-dialog-heading">
           <div><span class="admin-eyebrow">THÔNG TIN KINH DOANH</span><h2 id="product-dialog-heading" data-product-dialog-title>Thêm sản phẩm</h2></div>

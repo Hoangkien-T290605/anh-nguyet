@@ -61,8 +61,8 @@ export function getApiAssetUrl(value) {
   }
 }
 
-// Gửi yêu cầu JSON hoặc FormData và chuẩn hóa lỗi trả về từ Backend.
-export async function apiRequest(path, options = {}) {
+// Gửi yêu cầu và xác minh kiểu phản hồi trước khi tải tệp.
+export async function apiRequest(path, { responseType, ...options } = {}) {
   let response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -71,9 +71,9 @@ export async function apiRequest(path, options = {}) {
         options.signal ??
         AbortSignal.timeout(options.body instanceof FormData ? 60000 : 12000),
       headers: {
-        ...(options.body instanceof FormData
-          ? {}
-          : { "Content-Type": "application/json" }),
+        ...(options.body != null && !(options.body instanceof FormData)
+          ? { "Content-Type": "application/json" }
+          : {}),
         ...options.headers,
       },
     });
@@ -87,6 +87,11 @@ export async function apiRequest(path, options = {}) {
     throw error;
   }
 
+  if (responseType && response.ok) {
+    if (response.headers.get("Content-Type")?.split(";")[0] === responseType) return response;
+    throw new Error("Máy chủ trả về dữ liệu không đúng định dạng tệp.");
+  }
+
   let result;
   try {
     result = await response.json();
@@ -98,7 +103,7 @@ export async function apiRequest(path, options = {}) {
         : "Dữ liệu phản hồi không hợp lệ.",
     );
     error.status = response.status;
-    if (response.status === 401) error.status = 401;
+    if (response.status === 429) error.retryAfter = Number(response.headers.get("Retry-After"));
     throw error;
   }
 
@@ -107,10 +112,24 @@ export async function apiRequest(path, options = {}) {
     const error = new Error(result?.message || "Yêu cầu không thể hoàn tất.");
     error.status = response.status;
     error.code = result?.code;
+    if (response.status === 429) error.retryAfter = Number(response.headers.get("Retry-After"));
     throw error;
   }
 
   return result;
+}
+
+const accountRequests = new Map();
+
+// Đầu trang và hồ sơ dùng chung yêu cầu đang chạy, tách theo token của tab.
+export function getCurrentAccount(token) {
+  if (!accountRequests.has(token)) {
+    const request = apiRequest("/auth/me", {
+      headers: { Authorization: `Bearer ${token}` },
+    }).finally(() => accountRequests.delete(token));
+    accountRequests.set(token, request);
+  }
+  return accountRequests.get(token);
 }
 
 // Chuẩn hóa đường dẫn ảnh sản phẩm theo cấu trúc tài nguyên hiện tại.

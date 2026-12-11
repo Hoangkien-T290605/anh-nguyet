@@ -87,17 +87,20 @@ const BASELINE_KEY = "orders_000_contract_v1";
 const RECONCILE_APPROVALS = new Map([["005", "I_APPROVE_RECONCILE_005"]]);
 const INITIAL_INVENTORY_NOTE = "Ảnh chụp tồn đầu kỳ khi triển khai quản lý kho";
 
+// Đọc giá trị tùy chọn dòng lệnh theo tên.
 function argument(name) {
   const prefix = `--${name}=`;
   return process.argv.find((item) => item.startsWith(prefix))?.slice(prefix.length);
 }
 
+// Giới hạn đường dẫn tệp trong thư mục được phép xử lý.
 function pathContains(root, candidate) {
   const relative = path.relative(path.resolve(root), path.resolve(candidate));
   return relative === "" ||
     (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
+// Giới hạn đường dẫn tệp trong thư mục được phép xử lý.
 function resolveBackupRoot(configuredRoot = process.env.VARIANT_MIGRATION_BACKUP_ROOT, environment = process.env) {
   if (!configuredRoot) return DEFAULT_BACKUPS;
   const localAppData = environment.LOCALAPPDATA;
@@ -129,18 +132,22 @@ function resolveBackupRoot(configuredRoot = process.env.VARIANT_MIGRATION_BACKUP
 
 const BACKUPS = resolveBackupRoot();
 
+// Dừng quy trình khi điều kiện đối soát không đạt.
 function fail(message) {
   throw new Error(message);
 }
 
+// Tạo hoặc đối chiếu dấu SHA-256 để xác minh nguồn dữ liệu.
 function checksum(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
+// Tạo hoặc đối chiếu dấu SHA-256 để xác minh nguồn dữ liệu.
 function checksumMatches(recorded, source) {
   return recorded === checksum(source);
 }
 
+// Chuẩn hóa thứ tự hoặc giá trị trước khi tính dấu đối soát.
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object" && !(value instanceof Date) && !Buffer.isBuffer(value)) {
@@ -151,6 +158,7 @@ function stableJson(value) {
   return JSON.stringify(value);
 }
 
+// Chuẩn bị hoặc ký dữ liệu bằng chứng để đối chiếu lần chạy sau.
 function evidenceKey() {
   const key = process.env.VOUCHER_MIGRATION_EVIDENCE_KEY;
   if (typeof key !== "string" || Buffer.byteLength(key, "utf8") < 32) {
@@ -159,10 +167,12 @@ function evidenceKey() {
   return key;
 }
 
+// Chuẩn bị hoặc ký dữ liệu bằng chứng để đối chiếu lần chạy sau.
 function signEvidence(value) {
   return crypto.createHmac("sha256", evidenceKey()).update(stableJson(value)).digest("hex");
 }
 
+// Đối chiếu định danh máy MySQL với cấu hình máy chủ được phép.
 function trustedServerFor(mode) {
   let policy;
   try { policy = JSON.parse(fs.readFileSync(TRUSTED_SERVERS_PATH, "utf8")); }
@@ -174,6 +184,7 @@ function trustedServerFor(mode) {
   return entry;
 }
 
+// Đối chiếu định danh máy MySQL với cấu hình máy chủ được phép.
 function assertTrustedIdentity(configured, actual, mode) {
   const approved = trustedServerFor(mode);
   if (configured.host !== approved.host || configured.port !== approved.port ||
@@ -183,6 +194,7 @@ function assertTrustedIdentity(configured, actual, mode) {
   return { host: approved.host, port: approved.port, serverUuid: approved.serverUuid.toLowerCase() };
 }
 
+// Đối chiếu định danh máy MySQL với cấu hình máy chủ được phép.
 async function verifyConnectionIdentity(connection, mode) {
   const configured = { host: process.env.DB_HOST || "localhost", port: Number(process.env.DB_PORT) || 3306 };
   if (!Number.isInteger(configured.port) || configured.port < 1 || configured.port > 65535) fail("DB_PORT không hợp lệ.");
@@ -190,6 +202,7 @@ async function verifyConnectionIdentity(connection, mode) {
   return { ...assertTrustedIdentity(configured, actual, mode), database: actual.database_name };
 }
 
+// Điều phối khóa của runner để tránh hai phiên migration cùng thao tác.
 async function acquireMigrationLock(connection, database) {
   const lockName = `anhnguyet:voucher-migration:${checksum(database).slice(0, 32)}`;
   const [[row]] = await connection.execute("SELECT GET_LOCK(?, 0) AS acquired", [lockName]);
@@ -197,16 +210,19 @@ async function acquireMigrationLock(connection, database) {
   return lockName;
 }
 
+// Điều phối khóa của runner để tránh hai phiên migration cùng thao tác.
 async function releaseMigrationLock(connection, lockName) {
   if (!lockName) return;
   const [[row]] = await connection.execute("SELECT RELEASE_LOCK(?) AS released", [lockName]);
   if (Number(row.released) !== 1) fail("Không xác minh được việc giải phóng advisory lock; cần kiểm tra kết nối thủ công.");
 }
 
+// Tạo hoặc đối chiếu dấu SHA-256 để xác minh nguồn dữ liệu.
 function assertChecksum(recorded, source, label) {
   if (!checksumMatches(recorded, source)) fail(`${label}: checksum không khớp.`);
 }
 
+// Tách câu SQL trước khi kiểm tra phép thực thi trong bản phục hồi.
 function splitSqlStatements(sql) {
   const statements = [];
   let current = "";
@@ -270,6 +286,7 @@ function splitSqlStatements(sql) {
   return statements;
 }
 
+// Kiểm tra nội dung SQL của bản phục hồi trước khi chạy trên đích cô lập.
 function validateRestoreStatements(statements, sourceDatabase) {
   let useCount = 0;
   let tableCount = 0;
@@ -297,12 +314,14 @@ function validateRestoreStatements(statements, sourceDatabase) {
   if (useCount !== 1 || tableCount < 1) fail("Backup phải có đúng một USE nguồn và ít nhất một CREATE TABLE hợp lệ.");
 }
 
+// Xác minh database đích đáp ứng điều kiện của thao tác hiện tại.
 async function currentDatabase(connection, expected) {
   const [[row]] = await connection.query("SELECT DATABASE() AS database_name");
   if (row.database_name !== expected) fail("Database thực tế không khớp đích đã xác nhận; dừng trước DDL.");
   return row.database_name;
 }
 
+// Xác minh database đích đáp ứng điều kiện của thao tác hiện tại.
 async function assertWritableTarget(connection, mode = "test", productionAuthorized = false) {
   const identity = await verifyConnectionIdentity(connection, mode);
   if (mode === "production") {
@@ -317,6 +336,7 @@ async function assertWritableTarget(connection, mode = "test", productionAuthori
   return identity.database;
 }
 
+// Truy vấn metadata MySQL để kiểm tra cấu trúc thực tế.
 async function tableExists(connection, table) {
   const [[row]] = await connection.execute(
     "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
@@ -325,6 +345,7 @@ async function tableExists(connection, table) {
   return Number(row.n) === 1;
 }
 
+// Đọc và kiểm chứng cấu trúc nền trước khi xử lý các migration tiếp theo.
 async function readBaseContract(connection) {
   const tables = ["orders", "order_items", "users", "user_addresses", "products"];
   for (const table of tables) if (!(await tableExists(connection, table))) fail(`Baseline không hợp lệ: thiếu bảng ${table}.`);
@@ -404,6 +425,7 @@ async function readBaseContract(connection) {
   return { tables:engines,columns,indexes,foreignKeys,checks };
 }
 
+// Đọc và kiểm chứng cấu trúc nền trước khi xử lý các migration tiếp theo.
 function baselineEvidence(contract) {
   const baselineOrderColumns = new Set(["id", "customer_id", "user_address_id", "recipient_name", "recipient_phone", "shipping_address", "subtotal", "shipping_fee", "total_amount", "status", "created_at", "updated_at"]);
   const baselineOrderIndexes = new Set(["PRIMARY", "fk_orders_user_address", "idx_orders_customer_created", "idx_orders_status_created"]);
@@ -424,11 +446,13 @@ function baselineEvidence(contract) {
   return required;
 }
 
+// Đọc và kiểm chứng cấu trúc nền trước khi xử lý các migration tiếp theo.
 async function baselineFingerprint(connection) {
   const contract = await readBaseContract(connection);
   return checksum(stableJson(baselineEvidence(contract)));
 }
 
+// Đọc và kiểm chứng cấu trúc nền trước khi xử lý các migration tiếp theo.
 async function ensureBaseline(connection, options = {}) {
   const mode = options.mode || "test";
   if (mode === "production" && options.allowCreateBaseline === true &&
@@ -498,6 +522,7 @@ async function ensureBaseline(connection, options = {}) {
   return fingerprint;
 }
 
+// Tra cứu nguồn migration đã được định danh cho runner.
 function approvedMigrationSource(version, filename, migrationDirectory = MIGRATIONS) {
   const rawSource = fs.readFileSync(path.join(migrationDirectory, filename), "utf8");
   // Giữ checksum của nguồn đã chuẩn hóa ổn định giữa Windows và Unix.
@@ -574,6 +599,7 @@ async function verifyHistoricalLedger(connection) {
   }
 }
 
+// Truy vấn metadata MySQL để kiểm tra cấu trúc thực tế.
 async function metadata(connection) {
   const [tables] = await connection.execute(
     "SELECT TABLE_NAME,TABLE_TYPE,ENGINE,TABLE_COLLATION,CREATE_OPTIONS,AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME",
@@ -600,8 +626,10 @@ async function metadata(connection) {
   return { tables, columns, indexes, foreignKeys, checks };
 }
 
+// Bao định danh để sử dụng an toàn trong câu SQL động.
 function quoteIdentifier(value) { return `\`${String(value).replaceAll("`", "``")}\``; }
 
+// Chuẩn hóa thứ tự hoặc giá trị trước khi tính dấu đối soát.
 function canonicalRowValue(value) {
   if (value instanceof Date) return { $date: value.toISOString() };
   if (Buffer.isBuffer(value)) return { $buffer: value.toString("base64") };
@@ -609,12 +637,14 @@ function canonicalRowValue(value) {
   return value;
 }
 
+// Tính giá trị tự tăng phù hợp khi đối chiếu dữ liệu đã lưu.
 function effectiveAutoIncrement(reportedValue, maximumValue) {
   const minimumNextValue = BigInt(maximumValue ?? 0) + 1n;
   const reportedNextValue = reportedValue == null ? minimumNextValue : BigInt(reportedValue);
   return String(reportedNextValue > minimumNextValue ? reportedNextValue : minimumNextValue);
 }
 
+// Chụp dấu cấu trúc và dữ liệu để so sánh trước và sau.
 async function fullDatabaseSnapshot(connection) {
   const rawSchema = await metadata(connection);
   const [[unsupported]] = await connection.execute(
@@ -661,6 +691,7 @@ async function fullDatabaseSnapshot(connection) {
   return { database: identity.database_name, schema, data, schemaSha256, dataSha256, snapshotSha256: checksum(`${schemaSha256}:${dataSha256}`) };
 }
 
+// Tạo hoặc kiểm tra chứng nhận phục hồi theo snapshot đích.
 function makeRestoreAttestation({ backupPath, sourceIdentity, restoredIdentity, sourceSnapshot, restoredSnapshot, mode = "production" }) {
   const sourceMode = mode === "production" ? "production" : "test";
   const approvedSource = assertTrustedIdentity(sourceIdentity, { server_uuid: sourceIdentity.serverUuid, port: sourceIdentity.port }, sourceMode);
@@ -688,6 +719,7 @@ function makeRestoreAttestation({ backupPath, sourceIdentity, restoredIdentity, 
   return { ...payload, hmacSha256: signEvidence(payload) };
 }
 
+// Phục hồi bản sao vào database cô lập để kiểm chứng bản backup.
 async function restoreBackupToIsolatedDatabase({ backupPath, expectedHash, sourceConnection, restoredDatabase, mode = "test" }) {
   if (!TEST_DATABASE_PATTERN.test(restoredDatabase || "") || restoredDatabase === PRODUCTION_DATABASE) {
     fail("Restore chỉ được tạo database cô lập theo allowlist.");
@@ -724,7 +756,7 @@ async function restoreBackupToIsolatedDatabase({ backupPath, expectedHash, sourc
     const restoredIdentity = await verifyConnectionIdentity(restored, "test");
     const [[restoreSession]] = await restored.query("SELECT @@session.time_zone AS time_zone");
     const originalTimeZone = restoreSession.time_zone;
-    // mysqldump emits TIMESTAMP values in UTC; match that session timezone while restoring.
+    // Phục hồi TIMESTAMP theo UTC, cùng múi giờ phiên mà mysqldump đã dùng.
     await restored.query("SET time_zone = '+00:00'");
     await restored.query("SET FOREIGN_KEY_CHECKS = 0");
     try {
@@ -752,6 +784,7 @@ async function restoreBackupToIsolatedDatabase({ backupPath, expectedHash, sourc
   }
 }
 
+// Tạo hoặc kiểm tra chứng nhận phục hồi theo snapshot đích.
 function verifyRestoreAttestation(report, backupSha256, sourceAllowlist, testAllowlist, mode = "production") {
   const expectedSourceDatabase = mode === "production" ? PRODUCTION_DATABASE : null;
   const sourceDatabaseValid = expectedSourceDatabase ? report?.sourceDatabase === expectedSourceDatabase : TEST_DATABASE_PATTERN.test(report?.sourceDatabase || "");
@@ -774,6 +807,7 @@ function verifyRestoreAttestation(report, backupSha256, sourceAllowlist, testAll
   }
 }
 
+// Đối chiếu bản sao lưu và dấu kiểm chứng trước khi cho phép chạy migration.
 function verifyBackupArtifact(backupPath, expectedHash, sourceDatabase = PRODUCTION_DATABASE) {
   if (!/^[a-f0-9]{64}$/i.test(expectedHash || "")) fail("SHA-256 dự kiến không hợp lệ.");
   let resolved;
@@ -795,6 +829,7 @@ function verifyBackupArtifact(backupPath, expectedHash, sourceDatabase = PRODUCT
   return { backupPath: resolved, actualHash, sourceDatabase };
 }
 
+// Giới hạn đường dẫn tệp trong thư mục được phép xử lý.
 function resolveFileWithinDirectory(directory, candidatePath, label) {
   let rootReal;
   let fileReal;
@@ -818,21 +853,25 @@ function resolveFileWithinDirectory(directory, candidatePath, label) {
   return fileReal;
 }
 
+// Tính dấu dữ liệu để phát hiện thay đổi ngoài phạm vi migration.
 async function orderDataFingerprint(connection) {
   const [orders] = await connection.query("SELECT id,subtotal,shipping_fee,total_amount,status,customer_id FROM orders ORDER BY id");
   const [items] = await connection.query("SELECT id,order_id,product_id,product_name,unit_price,quantity,line_total FROM order_items ORDER BY id");
   return checksum(JSON.stringify({ orders, items }));
 }
 
+// Tính dấu dữ liệu để phát hiện thay đổi ngoài phạm vi migration.
 async function userAccountFingerprint(connection) {
   const [users] = await connection.query("SELECT id,email,password,role FROM users ORDER BY id");
   return checksum(stableJson(users));
 }
 
+// Truy vấn metadata MySQL để kiểm tra cấu trúc thực tế.
 function columnMap(meta) {
   return new Map(meta.columns.map((row) => [`${row.TABLE_NAME}.${row.COLUMN_NAME}`, row]));
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertColumns(meta, expected, stage) {
   const found = columnMap(meta);
   for (const [table, name, type, nullable, defaultValue, extra] of expected) {
@@ -845,18 +884,21 @@ function assertColumns(meta, expected, stage) {
   }
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertExactColumnNames(meta, table, expectedNames, stage) {
   const actual = meta.columns.filter((row) => row.TABLE_NAME === table).map((row) => row.COLUMN_NAME).sort();
   const expected = [...expectedNames].sort();
   if (stableJson(actual) !== stableJson(expected)) fail(`${stage}: danh sách cột ${table} thiếu hoặc có cột ngoài hợp đồng.`);
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertExactNames(actualNames, expectedNames, label) {
   const actual = [...new Set(actualNames)].sort();
   const expected = [...new Set(expectedNames)].sort();
   if (stableJson(actual) !== stableJson(expected)) fail(`${label}: tập đối tượng thiếu hoặc có phần tử ngoài hợp đồng.`);
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertIndex(meta, table, name, expectedColumns, unique) {
   const rows = meta.indexes.filter((row) => row.TABLE_NAME === table && row.INDEX_NAME === name).sort((a, b) => a.SEQ_IN_INDEX - b.SEQ_IN_INDEX);
   if (rows.map((row) => row.COLUMN_NAME).join(",") !== expectedColumns.join(",") || rows.some((row) =>
@@ -865,6 +907,7 @@ function assertIndex(meta, table, name, expectedColumns, unique) {
   }
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertTable(meta, table) {
   const row = meta.tables.find((item) => item.TABLE_NAME === table);
   if (!row || row.ENGINE !== "InnoDB" || row.TABLE_COLLATION !== "utf8mb4_0900_ai_ci") {
@@ -872,12 +915,14 @@ function assertTable(meta, table) {
   }
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertForeignKey(meta, table, name, column, refTable, refColumn, rule, updateRule = "NO ACTION") {
   if (!meta.foreignKeys.some((row) => row.TABLE_NAME === table && row.CONSTRAINT_NAME === name && row.COLUMN_NAME === column && row.REFERENCED_TABLE_NAME === refTable && row.REFERENCED_COLUMN_NAME === refColumn && row.DELETE_RULE === rule && row.UPDATE_RULE === updateRule)) {
     fail(`Khóa ngoại ${table}.${name} thiếu hoặc sai quan hệ/delete rule.`);
   }
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertCompositeForeignKey(meta, table, name, columns, refTable, refColumns, rule, updateRule = "RESTRICT") {
   const rows = meta.foreignKeys
     .filter((row) => row.TABLE_NAME === table && row.CONSTRAINT_NAME === name)
@@ -893,12 +938,14 @@ function assertCompositeForeignKey(meta, table, name, columns, refTable, refColu
   }
 }
 
+// Chuẩn hóa biểu thức CHECK để so sánh ý nghĩa của ràng buộc.
 function normalizeCheckExpression(value) {
   let expression = String(value).toLowerCase()
     .replaceAll("`", "")
     .replace(/\\+'/g, "'")
     .replace(/_[a-z0-9]+(?=')/g, "")
     .replace(/\s+/g, "");
+  // Chuẩn hóa biểu thức CHECK để so sánh ý nghĩa của ràng buộc.
   const enclosesEntireExpression = (candidate) => {
     if (!candidate.startsWith("(") || !candidate.endsWith(")")) return false;
     let depth = 0;
@@ -919,6 +966,7 @@ function normalizeCheckExpression(value) {
   return expression;
 }
 
+// Đối chiếu một yêu cầu cấu trúc cụ thể với metadata MySQL.
 function assertCheck(meta, table, name, expression) {
   const row = meta.checks.find((item) => item.TABLE_NAME === table && item.CONSTRAINT_NAME === name);
   if (!row || row.ENFORCED !== "YES" || normalizeCheckExpression(row.CHECK_CLAUSE) !== normalizeCheckExpression(expression)) {
@@ -926,6 +974,7 @@ function assertCheck(meta, table, name, expression) {
   }
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 004 yêu cầu.
 function assertVoucher004(meta) {
   assertTable(meta, "orders");
   assertTable(meta, "users");
@@ -990,6 +1039,7 @@ function assertVoucher004(meta) {
   if (voucherColumnNames.includes("per_customer_limit")) assertVoucher007(meta);
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 005 yêu cầu.
 function assertAdminCategoriesInventory005(meta) {
   assertTable(meta, "categories");
   assertTable(meta, "inventory_movements");
@@ -1025,18 +1075,21 @@ function assertAdminCategoriesInventory005(meta) {
   assertExactNames(meta.checks.filter((row) => row.TABLE_NAME === "inventory_movements").map((row) => row.CONSTRAINT_NAME), ["chk_inventory_movements_quantity", "chk_inventory_movements_stock"], "CHECK lịch sử tồn kho");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 006 yêu cầu.
 function assertVoucher006(meta) {
   assertTable(meta, "voucher_redemptions");
   assertColumns(meta, [["voucher_redemptions", "usage_status", "enum('reserved','redeemed','released')", "NO", "redeemed"]], "006");
   assertIndex(meta, "voucher_redemptions", "idx_voucher_redemptions_status", ["usage_status", "voucher_id"], false);
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 007 yêu cầu.
 function assertVoucher007(meta) {
   assertTable(meta, "vouchers");
   assertColumns(meta, [["vouchers", "description", "varchar(500)", "YES"], ["vouchers", "per_customer_limit", "int unsigned", "YES"]], "007");
   assertCheck(meta, "vouchers", "chk_vouchers_customer_limit", "per_customer_limit IS NULL OR per_customer_limit > 0");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 008 yêu cầu.
 function assertGallery008(meta) {
   assertTable(meta, "product_images");
   assertColumns(meta, [
@@ -1057,6 +1110,7 @@ function assertGallery008(meta) {
   assertExactNames(meta.foreignKeys.filter((row) => row.TABLE_NAME === "product_images").map((row) => row.CONSTRAINT_NAME), ["fk_product_images_product"], "Khóa ngoại thư viện ảnh");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 009 yêu cầu.
 function assertShippingRegions009(meta, version = "009") {
   assertTable(meta, "shipping_regions");
   assertColumns(meta, [
@@ -1080,25 +1134,30 @@ function assertShippingRegions009(meta, version = "009") {
   if (meta.foreignKeys.some((row) => row.TABLE_NAME === "shipping_regions")) fail(`${version}: bảng khu vực không được có khóa ngoại ngoài hợp đồng.`);
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 012 yêu cầu.
 function assertShippingRegions012(meta) {
   assertShippingRegions009(meta, "012");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 010 yêu cầu.
 function assertProductDetails010(meta) {
   assertTable(meta, "products");
   assertColumns(meta, [["products", "product_details", "json", "YES", null, ""]], "010");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 011 yêu cầu.
 function assertOfficialVouchers011(meta) {
   assertVoucher004(meta);
   assertVoucher006(meta);
   assertVoucher007(meta);
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 013 yêu cầu.
 function assertOfficialVouchers013(meta) {
   assertOfficialVouchers011(meta);
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 014 yêu cầu.
 function assertEmployeeRoles014(meta) {
   assertTable(meta, "employee_invitations");
   assertTable(meta, "employee_role_history");
@@ -1182,6 +1241,7 @@ function assertEmployeeRoles014(meta) {
   ], "Foreign key Employee");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 015 yêu cầu.
 function assertProductVariants015(meta) {
   const tables = [
     "product_option_groups",
@@ -1336,6 +1396,7 @@ function assertProductVariants015(meta) {
   );
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 017 yêu cầu.
 function assertDynamicAttributes017(meta) {
   const tables = [
     "product_attribute_definitions",
@@ -1393,6 +1454,7 @@ function assertDynamicAttributes017(meta) {
   assertExactNames(meta.checks.filter((row) => tables.includes(row.TABLE_NAME)).map((row) => `${row.TABLE_NAME}.${row.CONSTRAINT_NAME}`), checks, "017 CHECK constraints");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 018 yêu cầu.
 function assertVariantCommerce018(meta) {
   const tables = ["cart_items"];
   for (const table of tables) assertTable(meta, table);
@@ -1520,6 +1582,7 @@ function assertVariantCommerce018(meta) {
     ["variant_id", "product_id"], "product_variants", ["id", "product_id"], "RESTRICT");
 }
 
+// Xác minh cấu trúc nghiệp vụ mà migration 019 yêu cầu.
 function assertVariantNameSnapshot019(meta) {
   assertColumns(meta, [["order_items", "variant_name_snapshot", "text", "YES", null, ""]], "019");
   const column = meta.columns.find((row) =>
@@ -1532,6 +1595,7 @@ function assertVariantNameSnapshot019(meta) {
 
 const validators = new Map([["004", assertVoucher004], ["005", assertAdminCategoriesInventory005], ["006", assertVoucher006], ["007", assertVoucher007], ["008", assertGallery008], ["010", assertProductDetails010], ["011", assertOfficialVouchers011], ["012", assertShippingRegions012], ["013", assertOfficialVouchers013], ["014", assertEmployeeRoles014], ["015", assertProductVariants015], ["016", assertProductVariants015], ["017", assertDynamicAttributes017], ["018", assertVariantCommerce018], ["019", assertVariantNameSnapshot019]]);
 
+// Xác minh cấu trúc nghiệp vụ mà migration 022 yêu cầu.
 function assertStaffQueueChecks022(meta) {
   const table = "staff_queue_checks";
   assertTable(meta, table);
@@ -1552,6 +1616,7 @@ function assertStaffQueueChecks022(meta) {
 }
 validators.set("022", assertStaffQueueChecks022);
 
+// Kiểm tra trạng thái cấu trúc, dữ liệu và điều kiện phụ thuộc của migration.
 function migrationHasAnyObject(meta, version) {
   if (version === "022") return meta.tables.some((row) => row.TABLE_NAME === "staff_queue_checks");
   if (version === "015") return meta.tables.some((row) =>
@@ -1579,6 +1644,7 @@ function migrationHasAnyObject(meta, version) {
   return meta.tables.some((row) => row.TABLE_NAME === "product_images") || meta.columns.some((row) => row.TABLE_NAME === "product_images");
 }
 
+// Kiểm tra trạng thái cấu trúc, dữ liệu và điều kiện phụ thuộc của migration.
 async function validatePreexistingMigration(connection, version, file) {
   if (version === "012") {
     const [legacyShippingRows] = await connection.execute(
@@ -1627,6 +1693,7 @@ async function validatePreexistingMigration(connection, version, file) {
   return "absent";
 }
 
+// Kiểm tra trạng thái cấu trúc, dữ liệu và điều kiện phụ thuộc của migration.
 async function verifyMigrationData(connection, version) {
   if (version === "015") {
     const [[invalid]] = await connection.execute(
@@ -1807,6 +1874,7 @@ async function verifyMigrationData(connection, version) {
   }
 }
 
+// Kiểm tra trạng thái cấu trúc, dữ liệu và điều kiện phụ thuộc của migration.
 async function validateMigrationDependency(connection, version) {
   const validator = validators.get(version);
   if (validator) {
@@ -1820,6 +1888,7 @@ async function validateMigrationDependency(connection, version) {
   fail(`Không có validator đã duyệt cho migration phụ thuộc ${version}.`);
 }
 
+// Đối chiếu bản sao lưu và dấu kiểm chứng trước khi cho phép chạy migration.
 function backupProof() {
   const backup = argument("backup");
   const expectedHash = argument("backup-sha256")?.toLowerCase();
@@ -1835,12 +1904,14 @@ function backupProof() {
   return { backupPath, actualHash, reportPath, attestation: report };
 }
 
+// Đối chiếu bản sao lưu và dấu kiểm chứng trước khi cho phép chạy migration.
 function verifyProductionBackupSnapshot(currentSnapshot, attestation) {
   if (!attestation || currentSnapshot?.snapshotSha256 !== attestation.snapshotSha256) {
     fail("Snapshot production không khớp backup đã restore; cần backup mới và diễn tập restore/rollback lại.");
   }
 }
 
+// Xác định chế độ và database đích từ tham số chạy.
 function resolveTarget() {
   const mode = argument("mode");
   const requestedDatabase = argument("database");
@@ -1891,6 +1962,7 @@ function resolveTarget() {
   fail("Chọn --mode=test hoặc --mode=production.");
 }
 
+// Đối chiếu dữ liệu nghiệp vụ tại mốc migration tương ứng.
 async function verifyEmployee014InitialData(connection) {
   const [[invitations]] = await connection.execute("SELECT COUNT(*) AS total FROM employee_invitations");
   const [[history]] = await connection.execute("SELECT COUNT(*) AS total FROM employee_role_history");
@@ -1902,6 +1974,7 @@ async function verifyEmployee014InitialData(connection) {
   }
 }
 
+// Đối chiếu dữ liệu nghiệp vụ tại mốc migration tương ứng.
 async function verifyLegacyVariantBackfill(connection) {
   const [[summary]] = await connection.execute(
     `SELECT COUNT(*) AS product_count,
@@ -1926,6 +1999,7 @@ async function verifyLegacyVariantBackfill(connection) {
   }
 }
 
+// Áp dụng các migration đã chọn theo kiểm tra và cơ chế khóa của runner.
 async function applySelectedMigrationsUnlocked(connection, selected, options = {}) {
   await currentDatabase(connection, options.database);
   await assertWritableTarget(connection, options.mode || "test", options.productionAuthorized === true);
@@ -2024,6 +2098,7 @@ async function applySelectedMigrationsUnlocked(connection, selected, options = {
   console.log(`Các migration được chọn đã kiểm tra xong trên ${options.database}. Migration 005 ${selectedVersions.includes("005") ? "đã được chạy/đối chiếu" : "không nằm trong lượt này"}.`);
 }
 
+// Áp dụng các migration đã chọn theo kiểm tra và cơ chế khóa của runner.
 async function applySelectedMigrations(connection, selected, options = {}) {
   const database = options.database;
   await currentDatabase(connection, database);
@@ -2036,6 +2111,7 @@ async function applySelectedMigrations(connection, selected, options = {}) {
   }
 }
 
+// Đối chiếu cấu trúc đã có trước khi đồng bộ trạng thái ledger.
 async function reconcileCompletedMigration005(connection, restoredConnection) {
   await currentDatabase(connection, PRODUCTION_DATABASE);
   await assertWritableTarget(connection, "production", true);
@@ -2088,6 +2164,7 @@ async function reconcileCompletedMigration005(connection, restoredConnection) {
   console.log(`005: DDL hiện hữu đã được xác minh đầy đủ; inventory=${expectedProducts}; fingerprint đơn hàng khớp backup restore; ledger ghi nhận sau phê duyệt.`);
 }
 
+// Đối chiếu cấu trúc đã có trước khi đồng bộ trạng thái ledger.
 async function reconcileCompletedMigration014(connection, sourceConnection) {
   const [[target]] = await connection.query("SELECT DATABASE() AS database_name");
   if (!TEST_DATABASE_PATTERN.test(target.database_name || "")) {
@@ -2115,6 +2192,7 @@ async function reconcileCompletedMigration014(connection, sourceConnection) {
     fullDatabaseSnapshot(sourceConnection), fullDatabaseSnapshot(connection),
   ]);
   const excludedTables = new Set(["users", "employee_invitations", "employee_role_history"]);
+  // Xác minh nhóm dữ liệu cần bảo toàn sau khi xử lý migration.
   const unchangedData = (snapshot) => snapshot.data.filter((row) => !excludedTables.has(row.table));
   if (stableJson(unchangedData(sourceSnapshot)) !== stableJson(unchangedData(targetSnapshot)) ||
       await userAccountFingerprint(sourceConnection) !== await userAccountFingerprint(connection)) {
@@ -2135,6 +2213,7 @@ async function reconcileCompletedMigration014(connection, sourceConnection) {
   console.log(`014: schema và dữ liệu được xác minh trên ${targetIdentity.database}; ledger test ghi nhận sau khi đối chiếu production.`);
 }
 
+// Điều phối kiểm tra, đối soát hoặc áp dụng theo chế độ được chọn.
 async function main() {
   const target = resolveTarget();
   const connection = await mysql.createConnection({
@@ -2269,7 +2348,6 @@ module.exports = {
   releaseMigrationLock,
   approvedMigrationSource,
   validatePreexistingMigration,
-  approvedMigrationSource,
   normalizeCheckExpression,
   assertCheck,
   assertColumns,

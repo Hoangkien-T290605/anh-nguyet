@@ -1,3 +1,4 @@
+// Kiểm thử API xác thực voucher nhận diện đúng phạm vi khách và tài khoản.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { test } = require("node:test");
@@ -23,3 +24,4 @@ test("variant voucher validation uses the optional authenticated customer ID", (
     /kiemTraVoucher\(pool,\s*code,\s*subtotalCents,\s*false,\s*req\.user\?\.id\s*\?\?\s*null\)/,
   );
 });
+// Kiểm thử giới hạn dữ liệu và tài khoản trong luồng kiểm tra voucher.

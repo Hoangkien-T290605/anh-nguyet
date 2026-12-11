@@ -1,4 +1,3 @@
-<!-- Trang tra cứu đơn hàng bằng mã đơn và số điện thoại nhận hàng. -->
 <!-- Trang tra cứu đơn cho khách không đăng nhập bằng mã đơn và số điện thoại. -->
 <!doctype html>
 <html lang="vi">
@@ -11,8 +10,10 @@
   </head>
   <body data-page="order-lookup">
     <div class="site-shell">
+      <!-- Đầu trang dùng chung do JavaScript nạp, gồm điều hướng và tình trạng phiên. -->
       <div id="site-header"></div>
       <div id="page-content">
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main class="account-page order-lookup-page">
           <div class="order-lookup-primary">
             <nav class="cart-breadcrumb" aria-label="Đường dẫn">
@@ -33,6 +34,7 @@
           </div>
         </main>
       </div>
+      <!-- Vùng JavaScript dựng chân trang dùng chung của cửa hàng. -->
       <div id="footer-container"></div>
     </div>
     <script src="./config.js"></script>

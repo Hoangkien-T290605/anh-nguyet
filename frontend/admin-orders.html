@@ -1,4 +1,3 @@
-<!-- Trang quản trị danh sách và trạng thái đơn hàng. -->
 <!-- Quản trị đơn hàng: danh sách, chi tiết, trạng thái và thao tác hoàn tồn theo nghiệp vụ. -->
 <!doctype html>
 <html lang="vi">
@@ -11,11 +10,15 @@
     <title>Quản lý đơn hàng | Ánh Nguyệt</title>
   </head>
   <body data-admin-page="orders">
+    <!-- Thông báo chờ xác minh quyền trước khi hiện khu vực nghiệp vụ. -->
     <div id="admin-gate" class="admin-gate" role="status">Đang xác minh quyền quản trị...</div>
     <div id="admin-app" class="admin-app" hidden>
+      <!-- Thanh bên do JavaScript dựng theo quyền của tài khoản. -->
       <aside id="admin-sidebar" class="admin-sidebar"></aside>
       <div class="admin-main-column">
+        <!-- Thanh đầu trang hiển thị thông tin phiên và thao tác của cổng quản lý. -->
         <header id="admin-topbar" class="admin-topbar"></header>
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main id="admin-content" class="admin-content admin-orders-page">
           <section class="admin-page-heading">
             <span>ĐIỀU HÀNH CỬA HÀNG</span>
@@ -53,6 +56,7 @@
               </label>
             </section>
             <p class="admin-orders-feedback" data-admin-orders-feedback role="status" aria-live="polite"></p>
+            <!-- Vùng kết quả được cập nhật từ dữ liệu JavaScript tải hoặc lưu cục bộ. -->
             <div id="admin-orders-goc" aria-live="polite">
               <div class="checkout-loading"><span class="account-loading-spinner"></span><p>Đang tải đơn hàng...</p></div>
             </div>

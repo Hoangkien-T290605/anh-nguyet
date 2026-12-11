@@ -1,3 +1,4 @@
+// Kiểm thử origin hợp lệ, danh sách CORS và quy tắc phát triển cục bộ.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { isAllowedCorsOrigin, parseAllowedOrigins } = require("../cors-policy");
@@ -23,3 +24,4 @@ test("CORS configuration rejects malformed and non-origin URLs", () => {
   assert.throws(() => parseAllowedOrigins("not-a-url"), /invalid origin/);
   assert.throws(() => parseAllowedOrigins("https://shop.example/path"), /without paths/);
 });
+// Kiểm thử quy tắc CORS cho origin cục bộ và môi trường triển khai.

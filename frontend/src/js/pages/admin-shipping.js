@@ -1,11 +1,12 @@
 // Trang cấu hình vận chuyển: bảng khu vực và biểu mẫu thêm/sửa dùng chung.
 import { apiRequest } from "../services/api.js";
+import { formatVnd } from "../services/money.js";
 import { escapeHTML } from "../components/product-card.js";
 
 const AUTH_KEY = "anh-nguyet-auth";
 const REGIONS_PATH = "/admin/shipping/regions";
-const feeFormatter = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
 
+// Đọc thông tin phiên của tab để xác định tài khoản hoặc token gửi đến API.
 function readToken() {
   try {
     return JSON.parse(sessionStorage.getItem(AUTH_KEY) || "null")?.token || "";
@@ -14,6 +15,7 @@ function readToken() {
   }
 }
 
+// Khởi tạo bảng khu vực giao hàng và cửa sổ chỉnh phí COD.
 export async function mountAdminShipping() {
   const message = document.querySelector("[data-shipping-message]");
   const table = document.querySelector("[data-shipping-table]");
@@ -29,6 +31,7 @@ export async function mountAdminShipping() {
   let regionId = null;
   let saving = false;
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   function showMessage(text, error = false) {
     message.textContent = text;
     message.classList.toggle("is-error", error);
@@ -36,22 +39,25 @@ export async function mountAdminShipping() {
     message.hidden = !text;
   }
 
+  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
   function showFormError(text = "") {
     formError.textContent = text;
     formError.hidden = !text;
   }
 
+  // Đưa người dùng về đăng nhập khi API báo phiên đã hết hạn.
   function redirectIfExpired(error) {
     if (error.status === 401) {
       window.location.replace("admin-login.html?session=expired&returnTo=admin-shipping.html");
     }
   }
 
+  // Cập nhật khu vực khu vực giao hàng từ dữ liệu hiện tại của trang.
   function render() {
     table.hidden = regions.length === 0;
     rows.innerHTML = regions.map((region) => {
       // Phí 0 là một mức phí hợp lệ, chỉ giá trị null mới là chưa cấu hình.
-      const fee = region.fee == null ? "Chưa cấu hình" : `${feeFormatter.format(region.fee)} ₫`;
+      const fee = region.fee == null ? "Chưa cấu hình" : formatVnd(region.fee);
       const regionName = escapeHTML(region.region_name);
       return `<tr>
         <th scope="row">${regionName}</th>
@@ -63,6 +69,7 @@ export async function mountAdminShipping() {
     }).join("");
   }
 
+  // Lấy dữ liệu khu vực giao hàng từ API để làm mới nội dung trang.
   async function load(successMessage = "") {
     add.disabled = true;
     showMessage("Đang tải cấu hình khu vực…");
@@ -86,6 +93,7 @@ export async function mountAdminShipping() {
     }
   }
 
+  // Điền dữ liệu khu vực hiện tại vào biểu mẫu chỉnh sửa vận chuyển.
   function openEditor(region) {
     if (saving) return;
     regionId = region?.id ?? null;

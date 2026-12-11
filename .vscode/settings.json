@@ -1,5 +1,13 @@
 // Cấu hình Live Server phục vụ frontend trên cổng 5500.
 {
   "liveServer.settings.root": "/frontend",
-  "liveServer.settings.port": 5500
+  "liveServer.settings.port": 5500,
+  "liveServer.settings.host": "127.0.0.1",
+  "liveServer.settings.useLocalIp": false,
+  "liveServer.settings.NoBrowser": false,
+  "liveServer.settings.showOnStatusbar": true,
+  // Trang dự phòng của Live Server, kể cả khi mở thư mục không có index.
+  "liveServer.settings.file": "index.html",
+  // Live Server chuyển URL của file đang mở cho script này.
+  "liveServer.settings.AdvanceCustomBrowserCmdLine": "C:\\Users\\kient\\Desktop\\AnhNguyet\\tools\\mo-trang-chu-live-server.bat"
 }

@@ -10,7 +10,9 @@ const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
-const nodemailer = require("nodemailer");
+const { createProductExportHandler } = require("./product-export");
+const { createGuestOrderLookup, limitGuestOrderLookup } = require("./guest-order-lookup");
+const { taoBoGoiThu, diaChiGuiThu, maLoiEmail, guiMaKhoiPhucMatKhau } = require("./mailer");
 const {
   luuAnhSanPhamCucBo,
   tenTepGalleryQuanTriDuoc,
@@ -29,9 +31,13 @@ const {
 } = require("./variant-cart-policy");
 const { registerProductDeleteRoute } = require("./product-delete");
 const { checkColumns, queueJoin, serializeCheck, registerStaffQueueRoutes } = require("./staff-queue");
-const { isSimulation, simulationCondition, actualOrdersCondition, buildSimulationTimeline } = require("./simulation-orders");
+const { demoOrderCondition, inventoryNoteForDisplay } = require("./simulation-orders");
 let staffQueueReady = false;
+let orderCompletionAuditReady = false;
+let codReceiptsReady = false;
 const { createRateLimiter } = require("./auth-rate-limit");
+const { registerPasswordRecovery } = require("./password-recovery");
+const { passwordOtpStore, MAX_ATTEMPTS, issueOtp, matchesOtp } = require("./password-otp");
 const { isAllowedCorsOrigin, parseAllowedOrigins } = require("./cors-policy");
 const { configureTrustedProxies } = require("./trusted-proxy");
 const { resolveAddressMetadata } = require("./address-metadata");
@@ -51,9 +57,7 @@ const PORT = process.env.PORT || 5000;
 const DATABASE_NAME = process.env.DB_NAME || "anh_nguyet";
 configureTrustedProxies(app, process.env.TRUSTED_PROXY_ADDRESSES);
 
-// =========================
 // CẤU HÌNH UPLOAD ẢNH
-// =========================
 
 const avatarDirectory = path.join(__dirname, "uploads", "avatars");
 const reviewImageDirectory = path.join(__dirname, "uploads", "reviews");
@@ -63,7 +67,11 @@ fs.mkdirSync(avatarDirectory, { recursive: true });
 fs.mkdirSync(reviewImageDirectory, { recursive: true });
 fs.mkdirSync(productImageDirectory, { recursive: true });
 
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// Phục vụ ảnh đã tải lên và yêu cầu trình duyệt dùng đúng loại nội dung.
+app.use("/uploads", express.static(path.join(__dirname, "uploads"), {
+  maxAge: "1d",
+  setHeaders: (response) => response.setHeader("X-Content-Type-Options", "nosniff"),
+}));
 
 const allowedImageTypes = {
   "image/jpeg": ".jpg",
@@ -124,6 +132,7 @@ const uploadProductGallery = multer({
 }).array("images", 10);
 
 
+// Kiểm tra mã sản phẩm trước khi nhận tệp cho thư viện ảnh.
 function kiemTraMaSanPhamGallery(req, res, next) {
   const productId = Number(req.params.id);
   if (!Number.isSafeInteger(productId) || productId < 1) {
@@ -137,6 +146,7 @@ let coCotMediaDanhGia = false;
 let coCotChiTietSanPham = false;
 let coRoleNhanVien = false;
 let coCotTrangThaiNguoiDung = false;
+let coCotPhienDangNhap = false;
 let coCotDoiMatKhauLanDau = false;
 let coCotDiaChiGiaoHangMoRong = false;
 let coCotDonHangGiaoHangMoRong = false;
@@ -144,10 +154,12 @@ let coBangLoiMoiNhanVien = false;
 let coBangLichSuQuyenNhanVien = false;
 let coSchemaQuanLyNhanVien = false;
 
+// Kiểm tra tên tệp trước khi dùng cho đường dẫn lưu trữ.
 function tenTepGalleryHopLe(fileName) {
   return tenTepGalleryQuanTriDuoc(fileName);
 }
 
+// Lưu ảnh vào thư mục của nghiệp vụ và trả thông tin tệp cho luồng gọi.
 async function luuTepGalleryCucBo(file) {
   const saved = await luuAnhSanPhamCucBo({
     directory: productImageDirectory,
@@ -161,6 +173,7 @@ async function luuTepGalleryCucBo(file) {
   };
 }
 
+// Xóa tệp đã xác thực đường dẫn trong thư mục ảnh tương ứng.
 async function xoaTepGalleryCucBo(fileName) {
   if (!tenTepGalleryHopLe(fileName)) return;
   try {
@@ -170,6 +183,7 @@ async function xoaTepGalleryCucBo(fileName) {
   }
 }
 
+// Chỉ dọn tệp khi tra cứu xác nhận không còn bản ghi dùng ảnh.
 async function xoaAnhGalleryNeuKhongDuocThamChieu(image) {
   if (!tenTepGalleryHopLe(image?.file_name) || typeof image?.image_url !== "string") return;
   const reviewReference = coBangDanhGia && coCotMediaDanhGia
@@ -187,6 +201,7 @@ async function xoaAnhGalleryNeuKhongDuocThamChieu(image) {
   if (!references.length) await xoaTepGalleryCucBo(image.file_name);
 }
 
+// Chuyển lỗi nhận tệp thành phản hồi API để biểu mẫu hiển thị đúng nguyên nhân.
 function xuLyUploadGallery(req, res, next) {
   if (!coBangAnhSanPham) return res.status(503).json({ success: false, message: "Thư viện ảnh sản phẩm chưa được kích hoạt trong cơ sở dữ liệu" });
   uploadProductGallery(req, res, (error) => {
@@ -209,6 +224,7 @@ function xuLyUploadGallery(req, res, next) {
   });
 }
 
+// Xác định định dạng ảnh được phép xử lý.
 function nhanDangDinhDangAnh(buffer) {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
   if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
@@ -217,6 +233,7 @@ function nhanDangDinhDangAnh(buffer) {
   return "";
 }
 
+// Xóa tệp đã xác thực đường dẫn trong thư mục ảnh tương ứng.
 async function xoaTepAnhSanPham(file) {
   if (!file?.path) return;
   try {
@@ -226,6 +243,7 @@ async function xoaTepAnhSanPham(file) {
   }
 }
 
+// Chỉ dọn tệp khi tra cứu xác nhận không còn bản ghi dùng ảnh.
 async function xoaAnhSanPhamNeuKhongDuocThamChieu(imageUrl) {
   const prefix = "/uploads/products/";
   if (typeof imageUrl !== "string" || !imageUrl.startsWith(prefix)) return;
@@ -259,6 +277,7 @@ async function xoaAnhSanPhamNeuKhongDuocThamChieu(imageUrl) {
   }
 }
 
+// Chuyển lỗi nhận tệp thành phản hồi API để biểu mẫu hiển thị đúng nguyên nhân.
 function xuLyUploadAnhSanPham(req, res, next) {
   uploadProductImage(req, res, async (error) => {
     const uploadedFiles = req.files || {};
@@ -361,12 +380,15 @@ async function xoaAnhDaiDienCu(avatarUrl) {
 }
 
 const allowedCorsOrigins = parseAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS);
+// Áp dụng danh sách origin theo môi trường trước khi xử lý các API.
 app.use(cors({
+  exposedHeaders: ["Content-Disposition", "Retry-After"],
   origin: (origin, callback) => callback(
     null,
     isAllowedCorsOrigin(origin, allowedCorsOrigins, process.env.NODE_ENV === "production"),
   ),
 }));
+// Giải mã phần thân JSON dùng chung cho các API nhận biểu mẫu.
 app.use(express.json());
 
 const boKetNoiGoc = mysql.createPool({
@@ -377,7 +399,7 @@ const boKetNoiGoc = mysql.createPool({
   database: DATABASE_NAME,
   waitForConnections: true,
   connectionLimit: 10,
-  queueLimit: 0,
+  queueLimit: 100,
 });
 
 // Ánh xạ tên bảng vật lý Việt hóa sang tên tương thích với truy vấn hiện có.
@@ -621,18 +643,21 @@ let coCotSnapshotKhuVucVanChuyen = false;
 let coCotTrangThaiLuotVoucher = false;
 let coCotMetadataVoucher = false;
 
+// Chọn biểu thức SQL tương thích với các cột đang có trong schema.
 function cotVoucherDonHangSelect(prefix = "") {
   return coBangVoucher && coCotVoucherDonHang
     ? `, ${prefix}voucher_id, ${prefix}voucher_code, ${prefix}voucher_campaign_name, ${prefix}voucher_discount_type, ${prefix}voucher_discount_value, ${prefix}discount_amount`
     : ", NULL AS voucher_id, NULL AS voucher_code, NULL AS voucher_campaign_name, NULL AS voucher_discount_type, NULL AS voucher_discount_value, 0 AS discount_amount";
 }
 
+// Chọn biểu thức SQL tương thích với các cột đang có trong schema.
 function cotKhuVucVanChuyenDonHangSelect(prefix = "") {
   return coCotSnapshotKhuVucVanChuyen
     ? `, ${prefix}shipping_region_code, ${prefix}shipping_region_name`
     : ", NULL AS shipping_region_code, NULL AS shipping_region_name";
 }
 
+// Chọn biểu thức SQL tương thích với các cột đang có trong schema.
 function cotMetadataDanhGiaSelect() {
   const orderIdColumn = coCotLienKetDonHangDanhGia
     ? "order_id"
@@ -784,67 +809,15 @@ const pool = new Proxy(boKetNoiGoc, {
   },
 });
 
-// =========================
 // QUẢN LÝ MÃ OTP ĐỔI MẬT KHẨU
-// =========================
 
-const passwordOtpStore = new Map();
-
-// Tạo cấu hình gửi thư nếu môi trường đã cung cấp thông tin SMTP.
-function taoBoGoiThu() {
-  const smtpHost = process.env.SMTP_HOST?.trim();
-  if (smtpHost) {
-    const port = Number(process.env.SMTP_PORT || 587);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error("SMTP_PORT không hợp lệ");
-    }
-    const smtpUser = process.env.SMTP_USER?.trim();
-    const smtpPassword = process.env.SMTP_PASSWORD;
-    if (Boolean(smtpUser) !== Boolean(smtpPassword)) {
-      throw new Error("SMTP_USER và SMTP_PASSWORD phải được cấu hình cùng nhau");
-    }
-    return nodemailer.createTransport({
-      host: smtpHost,
-      port,
-      secure: process.env.SMTP_SECURE === "true",
-      ...(smtpUser ? { auth: { user: smtpUser, pass: smtpPassword } } : {}),
-    });
-  }
-
-  const email = process.env.GMAIL_USER;
-  const appPassword = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, "");
-
-  if (!email || !appPassword) {
-    throw new Error(
-      "Chưa cấu hình GMAIL_USER và GMAIL_APP_PASSWORD trong file .env",
-    );
-  }
-
-  return nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: email,
-      pass: appPassword,
-    },
-  });
-}
-
-function diaChiGuiThu() {
-  const email = process.env.SMTP_FROM?.trim() || process.env.GMAIL_USER?.trim() || process.env.SMTP_USER?.trim();
-  if (!email) throw new Error("Thiếu địa chỉ gửi thư SMTP");
-  return `"Ánh Nguyệt" <${email}>`;
-}
-
+// Đọc địa chỉ Frontend qua bộ xác thực origin dùng cho liên kết gửi qua thư.
 function layDiaChiGiaoDien() {
   return resolveFrontendBaseUrl(process.env.FRONTEND_BASE_URL);
 }
 
-function maLoiEmail(error) {
-  return typeof error?.code === "string" && /^[A-Z0-9_]{1,64}$/i.test(error.code)
-    ? error.code.toUpperCase()
-    : "EMAIL_DELIVERY_FAILED";
-}
 
+// Dựng liên kết chấp nhận lời mời và gửi đến địa chỉ nhân viên.
 async function guiLoiMoiNhanVien(email, token) {
   const invitationUrl = createEmployeeInviteUrl(
     token,
@@ -860,9 +833,7 @@ async function guiLoiMoiNhanVien(email, token) {
   });
 }
 
-// =========================
 // HÀM HỖ TRỢ
-// =========================
 
 // Chuyển một dòng sản phẩm MySQL thành cấu trúc JSON public.
 function chuanHoaSanPham(row) {
@@ -891,6 +862,7 @@ const cacTruongChiTietSanPham = new Set([
   "weight", "volume", "expiry", "storage", "usage", "packaging",
 ]);
 
+// Kiểm tra trường dữ liệu chi tiết trước khi ghi thông tin sản phẩm.
 function kiemTraChiTietSanPham(value) {
   if (value === null) return { value: null, error: "" };
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -968,7 +940,6 @@ function chuanHoaDanhGiaCongKhai(row) {
     rating: review.rating,
     comment: review.comment,
     media: review.media,
-    is_sample: review.is_sample,
     created_at: review.created_at,
     ...(row.is_mine !== undefined ? { is_mine: Boolean(row.is_mine) } : {}),
   };
@@ -999,6 +970,7 @@ function xacDinhDinhDangAnh(buffer) {
   return null;
 }
 
+// Lưu ảnh vào thư mục của nghiệp vụ và trả thông tin tệp cho luồng gọi.
 async function luuAnhDanhGia(file) {
   const format = xacDinhDinhDangAnh(file.buffer);
   if (!format || format !== file.mimetype) throw new Error("Định dạng nội dung ảnh không khớp với loại tệp được khai báo");
@@ -1040,6 +1012,7 @@ async function xoaAnhDanhGiaChuaLienKet(media = []) {
   }
 }
 
+// Nhận ảnh kèm đánh giá và chuyển lỗi tải ảnh cho API.
 function nhanTepDanhGia(req, res, next) {
   reviewUpload(req, res, (error) => {
     if (!error) return next();
@@ -1093,11 +1066,12 @@ function chuanHoaDiaChi(row) {
 }
 
 // Tạo JWT cho tài khoản đã được xác thực.
-function taoToken(user) {
+function taoToken(user, sessionVersion) {
   return jwt.sign(
     {
       id: user.id,
       email: user.email,
+      sessionVersion: Number(sessionVersion ?? 0),
     },
     process.env.JWT_SECRET,
     { expiresIn: "7d" },
@@ -1118,12 +1092,13 @@ async function xacThucToken(req, res, next) {
 
   let claims;
   try {
-    claims = jwt.verify(token, process.env.JWT_SECRET);
+    claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
   } catch {
     return res.status(401).json({ success: false, message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn" });
   }
   try {
     const fields = ["id", "email", "role"];
+    if (coCotPhienDangNhap) fields.push("session_version");
     if (coCotTrangThaiNguoiDung) fields.push("is_active");
     if (coCotDoiMatKhauLanDau) fields.push("must_change_password");
     const [rows] = await pool.execute(
@@ -1132,6 +1107,10 @@ async function xacThucToken(req, res, next) {
     );
     if (!rows.length || (rows[0].role === "employee" && coCotTrangThaiNguoiDung && !rows[0].is_active)) {
       return res.status(401).json({ success: false, message: "Tài khoản không hoạt động hoặc không còn tồn tại" });
+    }
+    // JWT cũ dùng phiên bản 0 đến lần đặt lại mật khẩu đầu tiên.
+    if (coCotPhienDangNhap && (claims.sessionVersion ?? 0) !== Number(rows[0].session_version)) {
+      return res.status(401).json({ success: false, message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." });
     }
     req.user = {
       id: Number(rows[0].id),
@@ -1189,12 +1168,24 @@ function yeuCauQuyenNhanVien(req, res, next) {
   return next();
 }
 
+// Dừng thao tác nhân viên nếu schema chưa có các cấu trúc cần thiết.
 function yeuCauSchemaNhanVien(res) {
   if (coSchemaQuanLyNhanVien) return false;
   res.status(503).json({ success: false, code: "EMPLOYEE_SCHEMA_REQUIRED", message: "Cần áp dụng migration tài khoản nhân viên trước khi sử dụng chức năng này" });
   return true;
 }
 
+// Chỉ quản trị viên được tải bản xuất sản phẩm từ MySQL.
+const diaChiCucBoXuatExcel = process.env.NODE_ENV === "production" ? undefined : `http://127.0.0.1:${PORT}`;
+app.get("/api/admin/products/export", xacThucToken, yeuCauQuyenQuanTri,
+  createProductExportHandler(pool, () => ({
+    details: coCotChiTietSanPham, variants: coBangVariant, categories: coBangDanhMuc,
+  }), {
+    frontend: process.env.FRONTEND_BASE_URL || (process.env.ANH_NGUYET_LOCAL_WEBSITE === "1" ? diaChiCucBoXuatExcel : undefined),
+    uploads: diaChiCucBoXuatExcel || process.env.FRONTEND_BASE_URL,
+  }));
+
+// Gắn các API phân loại và truyền vào middleware xác thực, phân quyền hiện có.
 app.use(createVariantComboRouter({
   pool,
   authenticate: xacThucToken,
@@ -1269,6 +1260,7 @@ function kiemTraDuLieuSanPham(body, partial = false) {
   return errors;
 }
 
+// Kiểm tra đường dẫn ảnh trước khi dùng cho sản phẩm.
 function duongDanAnhSanPhamHopLe(value) {
   if (typeof value !== "string" || value.length > 2048 || /[\u0000-\u001f\u007f\\]/.test(value)) return false;
   const image = value.trim();
@@ -1397,9 +1389,6 @@ const ORDER_STATUSES = new Set([
   "cancelled",
 ]);
 
-const guestOrderLookupAttempts = new Map();
-const GUEST_LOOKUP_WINDOW_MS = 15 * 60 * 1000;
-const GUEST_LOOKUP_MAX_ATTEMPTS = 5;
 const gioiHanDangKy = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   maxRequests: 10,
@@ -1421,31 +1410,7 @@ const gioiHanXacMinhOtp = createRateLimiter({
   keyGenerator: (req) => req.user?.id,
 });
 
-// Giới hạn tần suất tra cứu đơn công khai theo thông tin yêu cầu.
-function gioiHanTraCuuDonKhach(req, res, next) {
-  const now = Date.now();
-  const key = req.ip || req.socket.remoteAddress || "unknown";
-  let attempt = guestOrderLookupAttempts.get(key);
-  if (!attempt || now >= attempt.resetAt) {
-    attempt = { count: 0, resetAt: now + GUEST_LOOKUP_WINDOW_MS };
-  }
-  if (attempt.count >= GUEST_LOOKUP_MAX_ATTEMPTS) {
-    res.set("Retry-After", String(Math.ceil((attempt.resetAt - now) / 1000)));
-    return res.status(429).json({
-      success: false,
-      message: "Bạn đã tra cứu quá nhiều lần. Vui lòng thử lại sau.",
-    });
-  }
-  attempt.count++;
-  guestOrderLookupAttempts.set(key, attempt);
-  if (guestOrderLookupAttempts.size > 10000) {
-    for (const [ip, value] of guestOrderLookupAttempts) {
-      if (now >= value.resetAt) guestOrderLookupAttempts.delete(ip);
-    }
-  }
-  return next();
-}
-
+// Mang mã lỗi nghiệp vụ từ khối xử lý đến nơi tạo phản hồi HTTP.
 class LoiApiDonHang extends Error {
   constructor(status, message) {
     super(message);
@@ -1478,6 +1443,7 @@ function doiTuSoTienXu(cents) {
   return `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
+// Đưa mã voucher về dạng dùng chung khi tra cứu.
 function chuanHoaMaVoucher(value) {
   if (value == null || value === "") return null;
   if (typeof value !== "string") throw new LoiApiDonHang(400, "Mã giảm giá không hợp lệ");
@@ -1488,6 +1454,7 @@ function chuanHoaMaVoucher(value) {
   return code;
 }
 
+// Tính mức giảm theo loại ưu đãi và giới hạn áp dụng.
 function tinhSoTienGiam(voucher, subtotalCents) {
   if (subtotalCents < doiSangSoTienXu(voucher.minimum_subtotal)) {
     throw new LoiApiDonHang(409, `Đơn hàng tối thiểu ${Number(voucher.minimum_subtotal).toLocaleString("vi-VN")}đ để sử dụng mã này`);
@@ -1506,6 +1473,7 @@ function tinhSoTienGiam(voucher, subtotalCents) {
   return discountCents > subtotalCents ? subtotalCents : discountCents;
 }
 
+// Đối chiếu điều kiện voucher với tài khoản, đơn và thời điểm hiện tại.
 async function kiemTraVoucher(connection, code, subtotalCents, lock = false, customerId = null) {
   if (!coBangVoucher || !coCotVoucherDonHang || !coCotTrangThaiLuotVoucher || !coCotMetadataVoucher) {
     throw new LoiApiDonHang(503, "Chức năng mã giảm giá chưa được kích hoạt trong cơ sở dữ liệu");
@@ -1571,9 +1539,37 @@ function chuanHoaChiTietDonHang(row) {
   };
 }
 
+// Số bán, giá trị đơn và quyền đánh giá dùng cùng điều kiện hoàn thành.
+function completedSalesCondition(alias = "") {
+  const column = alias ? alias + "." : "";
+  return `${column}status = 'completed' AND ${column}created_at <= CURRENT_TIMESTAMP`;
+}
+
+// TIMESTAMP được đọc theo epoch để giờ đặt không phụ thuộc múi giờ của tiến trình Node.js.
+function orderTimingColumns(alias = "", includeCompletion = false) {
+  const column = alias ? alias + "." : "";
+  const timing = `UNIX_TIMESTAMP(${column}created_at) AS order_created_seconds`;
+  if (!includeCompletion || !orderCompletionAuditReady) return timing;
+  const order = alias || "orders";
+  return `${timing}, (SELECT UNIX_TIMESTAMP(oc.completed_at) FROM order_completion_dates oc
+    WHERE oc.order_id = ${order}.id AND ${order}.status = 'completed'
+      AND oc.completed_at BETWEEN ${order}.created_at AND CURRENT_TIMESTAMP(6)
+    ) AS order_completed_seconds`;
+}
+
+// Chuẩn hóa mốc thời gian đơn để frontend dựng tiến trình.
+function serializeOrderTiming(row) {
+  const fromEpoch = (value) => new Date(Number(value) * 1000).toISOString();
+  const createdAt = row.order_created_seconds == null ? row.created_at : fromEpoch(row.order_created_seconds);
+  const completedAt = row.order_completed_seconds == null ? null : fromEpoch(row.order_completed_seconds);
+  return {
+    created_at: createdAt,
+    completed_at: completedAt,
+  };
+}
+
 // Chuẩn hóa đơn và danh sách chi tiết theo hợp đồng API.
 function chuanHoaDonHang(row, items = []) {
-  const simulated = isSimulation(row.request_fingerprint);
   return {
     id: String(row.id),
     user_address_id:
@@ -1595,12 +1591,9 @@ function chuanHoaDonHang(row, items = []) {
     status: row.status,
     payment_method: row.payment_method || null,
     payment_status: row.payment_status || "pending",
-    created_at: row.created_at,
+    ...serializeOrderTiming(row),
     updated_at: row.updated_at,
-    ...(simulated ? {
-      is_simulation: true,
-      simulation_timeline: buildSimulationTimeline(row.created_at, row.idempotency_key, row.shipping_region_code),
-    } : {}),
+    ...(row.review_eligible === undefined ? {} : { review_eligible: Boolean(row.review_eligible) }),
     items,
   };
 }
@@ -1629,26 +1622,33 @@ async function layChiTietDonHang(connection, orderIds) {
   return grouped;
 }
 
-async function layAnhChupTuyChonVariant(connection, variantId) {
+// Đọc tùy chọn Variant theo lô trong transaction checkout, giữ thứ tự snapshot.
+async function layAnhChupTuyChonVariant(connection, variantIds) {
+  const grouped = new Map();
+  if (!variantIds.length) return grouped;
   const [rows] = await connection.execute(
-    `SELECT option_group.id AS group_id, option_group.name AS name,
+    `SELECT mapping.variant_id, option_group.id AS group_id, option_group.name AS name,
             option_values.id AS value_id, option_values.value AS value
      FROM product_variant_option_values mapping
      INNER JOIN product_option_groups option_group ON option_group.id = mapping.option_group_id
      INNER JOIN product_option_values option_values ON option_values.id = mapping.option_value_id
-     WHERE mapping.variant_id = ?
-     ORDER BY option_group.sort_order, option_group.id`,
-    [variantId],
+     WHERE mapping.variant_id IN (${variantIds.map(() => "?").join(",")})
+     ORDER BY mapping.variant_id, option_group.sort_order, option_group.id`,
+    variantIds,
   );
-  return rows.map((row) => ({
-    group_id: Number(row.group_id),
-    name: row.name,
-    value_id: Number(row.value_id),
-    value: row.value,
-  }));
+  for (const row of rows) {
+    const id = Number(row.variant_id);
+    if (!grouped.has(id)) grouped.set(id, []);
+    grouped.get(id).push({
+      group_id: Number(row.group_id),
+      name: row.name,
+      value_id: Number(row.value_id),
+      value: row.value,
+    });
+  }
+  return grouped;
 }
 
-// Đồng bộ địa chỉ mặc định vào hồ sơ tài khoản
 // Đồng bộ địa chỉ mặc định vào phần hồ sơ tương thích cũ.
 async function dongBoDiaChiMacDinhVaoHoSo(connection, userId, address) {
   await connection.execute("UPDATE users SET address = ? WHERE id = ?", [
@@ -1657,10 +1657,9 @@ async function dongBoDiaChiMacDinhVaoHoSo(connection, userId, address) {
   ]);
 }
 
-// =========================
 // API KIỂM TRA BACKEND
-// =========================
 
+// Trả phản hồi kiểm tra HTTP đơn giản, độc lập với kiểm tra kết nối MySQL.
 app.get("/api/hello", (req, res) => {
   res.json({
     success: true,
@@ -1668,6 +1667,7 @@ app.get("/api/hello", (req, res) => {
   });
 });
 
+// Xác nhận kết nối MySQL và trạng thái các điều kiện schema dùng lúc khởi động.
 app.get("/api/health", async (req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -1690,9 +1690,7 @@ app.get("/api/health", async (req, res) => {
   }
 });
 
-// =========================
 // API TÀI KHOẢN
-// =========================
 
 // Đăng ký
 app.post("/api/auth/register", gioiHanDangKy, async (req, res) => {
@@ -1857,7 +1855,7 @@ app.post("/api/auth/login", gioiHanDangNhap, async (req, res) => {
     }
 
     const user = chuanHoaNguoiDung(userRow);
-    const token = taoToken(user);
+    const token = taoToken(user, userRow.session_version);
 
     res.json({
       success: true,
@@ -2061,9 +2059,16 @@ app.put("/api/auth/me", xacThucToken, async (req, res) => {
   }
 });
 
-// =========================
 // API ĐỔI MẬT KHẨU BẰNG OTP
-// =========================
+
+registerPasswordRecovery(app, {
+  pool,
+  isReady: () => coCotPhienDangNhap && coCotTrangThaiNguoiDung,
+  sendOtp: guiMaKhoiPhucMatKhau,
+  reportError(error) {
+    console.error("Lỗi khôi phục mật khẩu:", maLoiEmail(error));
+  },
+});
 
 // Bước 1: Kiểm tra mật khẩu hiện tại và gửi OTP
 app.post(
@@ -2149,18 +2154,12 @@ app.post(
         });
       }
 
-      const otp = crypto.randomInt(100000, 1000000).toString();
-
-      const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
-
+      const key = "change-password:" + req.user.id;
       const newPasswordHash = await bcrypt.hash(new_password, 12);
-
-      passwordOtpStore.set(String(req.user.id), {
-        otpHash,
-        newPasswordHash,
-        expiresAt: Date.now() + 5 * 60 * 1000,
-        attempts: 0,
-      });
+      const { otp, challenge } = issueOtp(key);
+      challenge.newPasswordHash = newPasswordHash;
+      challenge.currentPasswordHash = user.password;
+      passwordOtpStore.set(key, challenge);
 
       try {
         const transporter = taoBoGoiThu();
@@ -2194,9 +2193,9 @@ app.post(
           `,
         });
       } catch (mailError) {
-        passwordOtpStore.delete(String(req.user.id));
+        if (passwordOtpStore.get(key) === challenge) passwordOtpStore.delete(key);
 
-        console.error("Lỗi gửi email OTP:", mailError.message);
+        console.error("Lỗi gửi email OTP:", maLoiEmail(mailError));
 
         return res.status(500).json({
           success: false,
@@ -2236,8 +2235,8 @@ app.post(
         });
       }
 
-      const userId = String(req.user.id);
-      const otpData = passwordOtpStore.get(userId);
+      const key = "change-password:" + req.user.id;
+      const otpData = passwordOtpStore.get(key);
 
       if (!otpData) {
         return res.status(400).json({
@@ -2246,8 +2245,8 @@ app.post(
         });
       }
 
-      if (Date.now() > otpData.expiresAt) {
-        passwordOtpStore.delete(userId);
+      if (Date.now() >= otpData.expiresAt) {
+        passwordOtpStore.delete(key);
 
         return res.status(400).json({
           success: false,
@@ -2255,8 +2254,8 @@ app.post(
         });
       }
 
-      if (otpData.attempts >= 5) {
-        passwordOtpStore.delete(userId);
+      if (otpData.attempts >= MAX_ATTEMPTS) {
+        passwordOtpStore.delete(key);
 
         return res.status(400).json({
           success: false,
@@ -2265,16 +2264,11 @@ app.post(
         });
       }
 
-      const submittedOtpHash = crypto
-        .createHash("sha256")
-        .update(otp)
-        .digest("hex");
-
-      if (submittedOtpHash !== otpData.otpHash) {
+      if (!matchesOtp(key, otpData, otp)) {
         otpData.attempts += 1;
 
-        if (otpData.attempts >= 5) {
-          passwordOtpStore.delete(userId);
+        if (otpData.attempts >= MAX_ATTEMPTS) {
+          passwordOtpStore.delete(key);
         }
 
         return res.status(400).json({
@@ -2283,13 +2277,14 @@ app.post(
         });
       }
 
+      // OTP đổi mật khẩu đang chờ không ghi đè lên mật khẩu vừa được đặt lại.
       const passwordUpdate = coCotDoiMatKhauLanDau
-        ? "UPDATE users SET password = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-        : "UPDATE users SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?";
-      const [result] = await pool.execute(passwordUpdate, [otpData.newPasswordHash, req.user.id]);
+        ? "UPDATE users SET password = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND BINARY password = BINARY ?"
+        : "UPDATE users SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND BINARY password = BINARY ?";
+      const [result] = await pool.execute(passwordUpdate, [otpData.newPasswordHash, req.user.id, otpData.currentPasswordHash]);
 
       if (result.affectedRows === 0) {
-        passwordOtpStore.delete(userId);
+        if (passwordOtpStore.get(key) === otpData) passwordOtpStore.delete(key);
 
         return res.status(404).json({
           success: false,
@@ -2297,7 +2292,7 @@ app.post(
         });
       }
 
-      passwordOtpStore.delete(userId);
+      if (passwordOtpStore.get(key) === otpData) passwordOtpStore.delete(key);
 
       res.json({
         success: true,
@@ -2314,9 +2309,7 @@ app.post(
   },
 );
 
-// =========================
 // API ẢNH ĐẠI DIỆN
-// =========================
 
 app.post(
   "/api/auth/avatar",
@@ -2412,9 +2405,7 @@ app.post(
   },
 );
 
-// =========================
 // API QUẢN LÝ ĐỊA CHỈ
-// =========================
 
 // Lấy danh sách địa chỉ
 app.get("/api/auth/addresses", xacThucToken, async (req, res) => {
@@ -2838,19 +2829,15 @@ app.delete("/api/auth/addresses/:id", xacThucToken, async (req, res) => {
   }
 });
 
-// =========================
 // API SẢN PHẨM
-// =========================
 // Nhóm tuyến này đọc/cập nhật sản phẩm, danh mục, ảnh chính, gallery và thông tin chi tiết.
 // Giá tồn kho tổng phải giữ tương thích với Variant; thay đổi tồn kho được chuyển sang inventory riêng.
 
-// =========================
 // API ĐƠN HÀNG
-// =========================
 // Nhóm tuyến này tạo đơn COD, đối chiếu giá/tồn Variant, lưu snapshot và tạo movement tồn kho.
 // Trong transaction phải khóa giỏ, sản phẩm/Variant và kiểm tra Idempotency-Key trước khi ghi đơn.
 
-// Cart state is private to the authenticated account; prices always come from products.
+// Giỏ chỉ thuộc về tài khoản đã xác thực. Giá lấy từ dữ liệu sản phẩm.
 app.get("/api/cart", xacThucToken, async (req, res) => {
   try {
     const [rows] = await pool.execute(
@@ -2875,6 +2862,7 @@ app.get("/api/cart", xacThucToken, async (req, res) => {
   }
 });
 
+// Đồng bộ giỏ tài khoản sau khi kiểm tra sản phẩm và số lượng ở Backend.
 app.put("/api/cart", xacThucToken, async (req, res) => {
   let connection;
   try {
@@ -2957,7 +2945,7 @@ app.put("/api/cart", xacThucToken, async (req, res) => {
       try {
         await connection.rollback();
       } catch {
-        /* transaction may already be complete */
+        /* Transaction có thể đã kết thúc. */
       }
     }
     if (error instanceof LoiApiDonHang) {
@@ -2981,6 +2969,7 @@ function danhMucTableUnavailable(res) {
   return true;
 }
 
+// Đọc danh mục phục vụ bảng quản trị.
 app.get("/api/admin/categories", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   try {
     const page = req.query.page === undefined ? 1 : docSoNguyenDuong(req.query.page, "Số trang");
@@ -3019,6 +3008,7 @@ app.get("/api/admin/categories", xacThucToken, yeuCauQuyenQuanTri, async (req, r
   }
 });
 
+// Kiểm tra thông tin trước khi tạo danh mục.
 app.post("/api/admin/categories", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (danhMucTableUnavailable(res)) return;
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
@@ -3034,6 +3024,7 @@ app.post("/api/admin/categories", xacThucToken, yeuCauQuyenQuanTri, async (req, 
   }
 });
 
+// Cập nhật danh mục xác định theo mã.
 app.put("/api/admin/categories/:id", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (danhMucTableUnavailable(res)) return;
   const id = Number(req.params.id);
@@ -3058,6 +3049,7 @@ app.put("/api/admin/categories/:id", xacThucToken, yeuCauQuyenQuanTri, async (re
   } finally { connection?.release(); }
 });
 
+// Kiểm tra các tham chiếu trước khi xóa danh mục.
 app.delete("/api/admin/categories/:id", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (danhMucTableUnavailable(res)) return;
   const id = Number(req.params.id);
@@ -3092,6 +3084,7 @@ app.get("/api/admin/shipping", xacThucToken, yeuCauQuyenQuanTri, async (req, res
   }
 });
 
+// Cập nhật cấu hình phí giao hàng dùng chung cho checkout COD.
 app.put("/api/admin/shipping", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (!coBangCauHinhVanChuyen) return res.status(503).json({ success: false, message: "Cấu hình vận chuyển chưa được khởi tạo trong database" });
   const value = req.body?.flat_fee;
@@ -3120,6 +3113,7 @@ app.get("/api/admin/shipping/regions", xacThucToken, yeuCauQuyenQuanTri, async (
   }
 });
 
+// Kiểm tra mã khu vực và chi phí trước khi thêm cấu hình giao hàng.
 app.post("/api/admin/shipping/regions", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (!coBangKhuVucVanChuyen || !coCotSnapshotKhuVucVanChuyen) return res.status(503).json({ success: false, message: "Cấu trúc khu vực vận chuyển chưa hoàn chỉnh" });
   const { region_code: regionCode, region_name: regionName, fee, is_active: isActive = false } = req.body || {};
@@ -3137,6 +3131,7 @@ app.post("/api/admin/shipping/regions", xacThucToken, yeuCauQuyenQuanTri, async 
   }
 });
 
+// Cập nhật phí và trạng thái hoạt động của khu vực.
 app.put("/api/admin/shipping/regions/:id", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (!coBangKhuVucVanChuyen || !coCotSnapshotKhuVucVanChuyen) return res.status(503).json({ success: false, message: "Cấu trúc khu vực vận chuyển chưa hoàn chỉnh" });
   const id = Number(req.params.id);
@@ -3169,8 +3164,14 @@ app.get("/api/admin/inventory", xacThucToken, yeuCauQuyenNhanVien, async (req, r
     const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 100) : "";
     const status = ["all", "available", "low", "out"].includes(req.query.status) ? req.query.status : "all";
     const stockExpression = coBangVariant
-      ? "CASE WHEN EXISTS (SELECT 1 FROM product_variants variant WHERE variant.product_id = products.id) THEN COALESCE((SELECT SUM(variant.stock) FROM product_variants variant WHERE variant.product_id = products.id), 0) ELSE products.stock END"
+      ? "COALESCE(variant_totals.total_variant_stock, products.stock)"
       : "products.stock";
+    const stockJoin = coBangVariant ? `LEFT JOIN (
+        SELECT product_id AS variant_product_id, SUM(stock) AS total_variant_stock
+        FROM product_variants GROUP BY product_id
+      ) variant_totals ON variant_totals.variant_product_id = products.id` : "";
+    const offset = (page - 1) * limit;
+    if (!Number.isSafeInteger(offset)) throw new LoiApiDonHang(400, "Số trang quá lớn");
     const conditions = [], params = [];
     if (query) { conditions.push("(name LIKE ? OR CAST(id AS CHAR) = ?)"); params.push(`%${query}%`, query); }
     if (category) { conditions.push("category = ?"); params.push(category); }
@@ -3178,9 +3179,13 @@ app.get("/api/admin/inventory", xacThucToken, yeuCauQuyenNhanVien, async (req, r
     if (status === "low") conditions.push(`${stockExpression} BETWEEN 1 AND 5`);
     if (status === "out") conditions.push(`${stockExpression} = 0`);
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-    const [[count]] = await pool.execute(`SELECT COUNT(*) AS total FROM products ${where}`, params);
-    const [rows] = await pool.execute(`SELECT id, name, category, image, ${stockExpression} AS stock, active FROM products ${where} ORDER BY stock ASC, name ASC LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
-    const [categories] = await pool.execute("SELECT DISTINCT category AS name FROM products WHERE category <> '' ORDER BY category ASC");
+    const stockFiltered = status !== "all";
+    const [[[count]], [rows], [categories]] = await Promise.all([
+      pool.execute(`SELECT COUNT(*) AS total FROM products ${stockFiltered ? stockJoin : ""} ${where}`, params),
+      pool.execute(`SELECT id, name, category, image, ${stockExpression} AS stock, active
+        FROM products ${stockJoin} ${where} ORDER BY stock ASC, name ASC, id ASC LIMIT ? OFFSET ?`, [...params, limit, offset]),
+      pool.execute("SELECT DISTINCT category AS name FROM products WHERE category <> '' ORDER BY category ASC"),
+    ]);
     return res.json({ success: true, history_available: coBangLichSuTonKho, can_adjust: coBangLichSuTonKho && !coBangVariant, variant_adjustment_available: coBangVariant && coCotVariantInventory, stock_basis: coBangVariant ? "sum_of_variants" : "product", data: rows.map((row) => ({ ...row, id: Number(row.id), stock: Number(row.stock), active: Boolean(row.active) })), categories: categories.map((row) => row.name), pagination: { page, limit, total: Number(count.total), total_pages: Math.max(1, Math.ceil(Number(count.total) / limit)) } });
   } catch (error) {
     if (error instanceof LoiApiDonHang) return res.status(error.status).json({ success: false, message: error.message });
@@ -3189,6 +3194,7 @@ app.get("/api/admin/inventory", xacThucToken, yeuCauQuyenNhanVien, async (req, r
   }
 });
 
+// Tải lịch sử nhập xuất của sản phẩm để đối soát tồn kho.
 app.get("/api/admin/inventory/:productId/movements", xacThucToken, yeuCauQuyenNhanVien, async (req, res) => {
   if (!coBangLichSuTonKho) return res.status(503).json({ success: false, message: "Lịch sử tồn kho chưa được kích hoạt" });
   const productId = Number(req.params.productId);
@@ -3198,13 +3204,14 @@ app.get("/api/admin/inventory/:productId/movements", xacThucToken, yeuCauQuyenNh
       ? ", m.variant_id, m.order_item_id"
       : "";
     const [rows] = await pool.execute(`SELECT m.id, m.movement_type, m.quantity, m.stock_before, m.stock_after, m.note, m.created_at${variantColumns}, u.full_name AS admin_name FROM inventory_movements m LEFT JOIN users u ON u.id = m.admin_user_id WHERE m.product_id = ? ORDER BY m.id DESC LIMIT 100`, [productId]);
-    return res.json({ success: true, data: rows });
+    return res.json({ success: true, data: rows.map((row) => ({ ...row, note: inventoryNoteForDisplay(row.note) })) });
   } catch (error) {
     console.error("Lỗi tải lịch sử tồn kho:", error.code || "UNKNOWN");
     return res.status(500).json({ success: false, message: "Không thể tải lịch sử tồn kho" });
   }
 });
 
+// Kiểm tra số lượng và ghi thay đổi tồn cùng lịch sử nhập xuất.
 app.post("/api/admin/inventory/:productId/movements", xacThucToken, yeuCauQuyenNhanVien, async (req, res) => {
   if (!coBangLichSuTonKho) return res.status(503).json({ success: false, message: "Lịch sử tồn kho chưa được kích hoạt" });
   const productId = Number(req.params.productId);
@@ -3248,6 +3255,7 @@ app.post("/api/admin/inventory/:productId/movements", xacThucToken, yeuCauQuyenN
   } finally { connection?.release(); }
 });
 
+// Liệt kê các tài khoản quản trị cho phiên có quyền Admin.
 app.get("/api/admin/admin-users", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   try {
     const page = req.query.page === undefined ? 1 : docSoNguyenDuong(req.query.page, "Số trang");
@@ -3298,6 +3306,7 @@ app.get("/api/admin/employees", xacThucToken, yeuCauQuyenQuanTri, async (req, re
   }
 });
 
+// Đối chiếu email để hỗ trợ thao tác cấp quyền hoặc mời nhân viên.
 app.get("/api/admin/employees/lookup", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const email = typeof req.query.email === "string" ? req.query.email.trim().toLowerCase() : "";
@@ -3316,6 +3325,7 @@ app.get("/api/admin/employees/lookup", xacThucToken, yeuCauQuyenQuanTri, async (
   }
 });
 
+// Kiểm tra điều kiện đầu vào của luồng gửi lời mời nhân viên.
 function cauHinhGuiThuNhanVienHopLe() {
   const host = process.env.SMTP_HOST?.trim();
   if (host) {
@@ -3330,11 +3340,13 @@ function cauHinhGuiThuNhanVienHopLe() {
   return Boolean(process.env.GMAIL_USER?.trim() && process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, ""));
 }
 
+// Kiểm tra điều kiện đầu vào của luồng gửi lời mời nhân viên.
 function emailNhanVienHopLe(email) {
   return typeof email === "string" && email.length <= 150 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+// Tạo dữ liệu lỗi gửi thư phù hợp để ghi trạng thái lời mời.
 function thongTinGiaoThuThatBai(error) {
   const message = error?.message || "";
   if (/FRONTEND_BASE_URL/i.test(message)) {
@@ -3346,6 +3358,7 @@ function thongTinGiaoThuThatBai(error) {
   return { status: 502, message: "Thư mời đã được lưu nhưng email chưa gửi được; có thể thử gửi lại" };
 }
 
+// Đồng bộ trạng thái bản ghi lời mời với kết quả gửi SMTP.
 async function capNhatTrangThaiGiaoLoiMoi(invitationId, tokenHash, deliveryStatus, errorCode = null) {
   const [result] = await pool.execute(
     `UPDATE employee_invitations
@@ -3358,6 +3371,7 @@ async function capNhatTrangThaiGiaoLoiMoi(invitationId, tokenHash, deliveryStatu
   if (result.affectedRows !== 1) throw new Error("EMPLOYEE_INVITATION_DELIVERY_STATE_CONFLICT");
 }
 
+// Đồng bộ trạng thái bản ghi lời mời với kết quả gửi SMTP.
 async function guiVaCapNhatLoiMoi({ invitationId, email, token, tokenHash }) {
   try {
     await guiLoiMoiNhanVien(email, token);
@@ -3376,6 +3390,7 @@ async function guiVaCapNhatLoiMoi({ invitationId, email, token, tokenHash }) {
   }
 }
 
+// Đọc lời mời và trạng thái gửi, chấp nhận hoặc thu hồi.
 app.get("/api/admin/employees/invitations", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   try {
@@ -3404,6 +3419,7 @@ app.get("/api/admin/employees/invitations", xacThucToken, yeuCauQuyenQuanTri, as
   }
 });
 
+// Tạo lời mời nhân viên sau khi đối chiếu tài khoản và lời mời đang chờ.
 app.post("/api/admin/employees", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
@@ -3485,6 +3501,7 @@ app.post("/api/admin/employees", xacThucToken, yeuCauQuyenQuanTri, async (req, r
   });
 });
 
+// Cấp quyền nhân viên cho tài khoản hiện có và ghi lịch sử.
 app.post("/api/admin/employees/grant", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
@@ -3532,6 +3549,7 @@ app.post("/api/admin/employees/grant", xacThucToken, yeuCauQuyenQuanTri, async (
   }
 });
 
+// Chuẩn bị và gửi lại lời mời, đồng bộ trạng thái gửi.
 app.patch("/api/admin/employees/invitations/:id/resend", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   if (!layDiaChiGiaoDien() || !cauHinhGuiThuNhanVienHopLe()) {
@@ -3599,6 +3617,7 @@ app.patch("/api/admin/employees/invitations/:id/resend", xacThucToken, yeuCauQuy
   return res.json({ success: true, message: "Đã gửi lại lời mời; liên kết trước đó không còn hiệu lực", data: { id, email_delivery_status: "sent" } });
 });
 
+// Thu hồi lời mời để token đang phát hành hết khả năng sử dụng.
 app.patch("/api/admin/employees/invitations/:id/revoke", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const id = Number(req.params.id);
@@ -3632,6 +3651,7 @@ app.patch("/api/admin/employees/invitations/:id/revoke", xacThucToken, yeuCauQuy
   }
 });
 
+// Lấy lịch sử thay đổi quyền của nhân viên cụ thể.
 app.get("/api/admin/employees/:id/history", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const id = Number(req.params.id);
@@ -3658,6 +3678,7 @@ app.get("/api/admin/employees/:id/history", xacThucToken, yeuCauQuyenQuanTri, as
   }
 });
 
+// Lấy lịch sử cấp và thu hồi quyền nhân viên cho trang quản trị.
 app.get("/api/admin/employee-role-history", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
@@ -3696,6 +3717,7 @@ app.get("/api/admin/employee-role-history", xacThucToken, yeuCauQuyenQuanTri, as
   }
 });
 
+// Giới hạn chỉnh sửa thông tin cho bản ghi có vai trò nhân viên.
 app.patch("/api/admin/employees/:id", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const id = Number(req.params.id);
@@ -3724,6 +3746,7 @@ app.patch("/api/admin/employees/:id", xacThucToken, yeuCauQuyenQuanTri, async (r
   }
 });
 
+// Cập nhật trạng thái hoạt động được kiểm tra khi xác thực các yêu cầu sau.
 app.patch("/api/admin/employees/:id/status", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const id = Number(req.params.id);
@@ -3763,6 +3786,7 @@ app.patch("/api/admin/employees/:id/status", xacThucToken, yeuCauQuyenQuanTri, a
   }
 });
 
+// Đặt mật khẩu tạm và yêu cầu nhân viên đổi sau khi đăng nhập.
 app.post("/api/admin/employees/:id/password-reset", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const id = Number(req.params.id);
@@ -3783,6 +3807,7 @@ app.post("/api/admin/employees/:id/password-reset", xacThucToken, yeuCauQuyenQua
   }
 });
 
+// Áp dụng quy tắc thay đổi vai trò và ghi lại thao tác quản trị.
 app.patch("/api/admin/users/:id/role", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const id = Number(req.params.id);
@@ -3838,11 +3863,13 @@ app.patch("/api/admin/users/:id/role", xacThucToken, yeuCauQuyenQuanTri, async (
   }
 });
 
+// Băm token lời mời trước khi lưu hoặc tra cứu.
 function hashEmployeeInvitationToken(token) {
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+// Đối chiếu hash token để kiểm tra lời mời còn hiệu lực.
 app.get("/api/employee-invitations/:token", async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const tokenHash = hashEmployeeInvitationToken(req.params.token);
@@ -3868,6 +3895,7 @@ app.get("/api/employee-invitations/:token", async (req, res) => {
   }
 });
 
+// Chấp nhận lời mời và tạo tài khoản trong cùng transaction với cập nhật trạng thái.
 app.post("/api/employee-invitations/:token/accept", async (req, res) => {
   if (yeuCauSchemaNhanVien(res)) return;
   const tokenHash = hashEmployeeInvitationToken(req.params.token);
@@ -3942,22 +3970,14 @@ app.post("/api/employee-invitations/:token/accept", async (req, res) => {
   }
 });
 
+// Trả thông tin tổng quan dành cho phiên có quyền tác nghiệp.
 app.get("/api/employee/dashboard", xacThucToken, yeuCauQuyenNhanVien, async (_req, res) => {
   try {
-    const [statusRows] = await pool.execute(`SELECT status, COUNT(*) AS total FROM orders WHERE ${actualOrdersCondition()} GROUP BY status`);
-    const byStatus = Object.fromEntries(statusRows.map((row) => [row.status, Number(row.total)]));
+    const [statusRows] = await pool.execute("SELECT status AS status_key, COUNT(*) AS total FROM orders GROUP BY status");
+    const byStatus = Object.fromEntries(statusRows.map((row) => [row.status_key, Number(row.total)]));
     const totalOrders = Object.values(byStatus).reduce((sum, count) => sum + count, 0);
-    const [[simulated]] = await pool.execute(`SELECT COUNT(*) AS total FROM orders WHERE ${simulationCondition()}`);
-    const stock = coBangVariant
-      ? "COALESCE((SELECT SUM(v.stock) FROM product_variants v WHERE v.product_id = p.id), p.stock)"
-      : "p.stock";
-    const [[lowStock]] = await pool.execute(`SELECT COUNT(*) AS total FROM products p WHERE ${stock} BETWEEN 1 AND 5 AND p.active = 1`);
-    let reviewsNeedingAttention = null;
-    if (coCotDanhGiaTaiKhoan) {
-      const [[reviewCount]] = await pool.execute("SELECT COUNT(*) AS total FROM product_reviews WHERE is_visible = 0");
-      reviewsNeedingAttention = Number(reviewCount.total);
-    }
-    return res.json({ success: true, data: { total_orders: totalOrders, simulation_orders: Number(simulated.total), pending_orders: byStatus.pending_confirmation || 0, processing_orders: (byStatus.confirmed || 0) + (byStatus.preparing || 0), shipping_orders: byStatus.shipping || 0, low_stock_products: Number(lowStock.total), reviews_needing_attention: reviewsNeedingAttention } });
+    const operations = await loadDashboardOperations();
+    return res.json({ success: true, data: { total_orders: totalOrders, pending_orders: byStatus.pending_confirmation || 0, processing_orders: (byStatus.confirmed || 0) + (byStatus.preparing || 0), shipping_orders: byStatus.shipping || 0, ...operations } });
   } catch (error) {
     console.error("Lỗi tải tổng quan nhân viên:", error.code || "UNKNOWN");
     return res.status(500).json({ success: false, message: "Không thể tải tổng quan nhân viên" });
@@ -3973,6 +3993,7 @@ app.get("/api/employee/vouchers", xacThucToken, yeuCauQuyenNhanVien, async (_req
   } catch (error) { console.error("Lỗi tra cứu voucher nhân viên:", error.code || "UNKNOWN"); return res.status(500).json({ success: false, message: "Không thể tải danh sách Voucher" }); }
 });
 
+// Cung cấp phương thức COD, phí và khu vực giao hàng cho trang thanh toán.
 app.get("/api/checkout/config", async (req, res) => {
   try {
     const [regions] = coBangKhuVucVanChuyen
@@ -3999,6 +4020,7 @@ app.get("/api/checkout/config", async (req, res) => {
   }
 });
 
+// Chuẩn hóa mốc hiệu lực voucher để đối chiếu thời gian.
 function chuanHoaThoiGianVoucher(value, field) {
   if (typeof value !== "string" || !value.trim()) {
     throw new LoiApiDonHang(400, `${field} là bắt buộc`);
@@ -4008,6 +4030,7 @@ function chuanHoaThoiGianVoucher(value, field) {
   return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
+// Chuẩn bị dữ liệu voucher từ yêu cầu gửi đến API quản trị.
 function docDuLieuVoucher(body) {
   const code = chuanHoaMaVoucher(body?.code);
   if (!code) throw new LoiApiDonHang(400, "Mã voucher là bắt buộc");
@@ -4024,6 +4047,7 @@ function docDuLieuVoucher(body) {
   if (!campaignName || campaignName.length > 150) throw new LoiApiDonHang(400, "Tên chương trình phải có từ 1 đến 150 ký tự");
   if (description.length > 500) throw new LoiApiDonHang(400, "Mô tả chương trình tối đa 500 ký tự");
   if (!['percentage', 'fixed'].includes(discountType)) throw new LoiApiDonHang(400, "Loại giảm giá không hợp lệ");
+  // Chuẩn hóa số tiền dùng trong phản hồi Backend.
   const moneyFormat = (value) => /^(?:\d+)(?:\.\d{1,2})?$/.test(String(value));
   if (!moneyFormat(body?.discount_value) || !Number.isFinite(discountValue) || discountValue <= 0 || discountValue > 9999999999.99 || (discountType === "percentage" && discountValue > 100)) {
     throw new LoiApiDonHang(400, discountType === "percentage" ? "Giá trị phần trăm phải lớn hơn 0 và không vượt quá 100" : "Giá trị giảm tiền không hợp lệ");
@@ -4037,12 +4061,14 @@ function docDuLieuVoucher(body) {
   return { code, campaignName, description: description || null, discountType, discountValue, minimumSubtotal, maximumDiscount, quantityLimit, perCustomerLimit, startsAt, endsAt, isActive: body.is_active };
 }
 
+// Trả lỗi thống nhất khi schema chưa hỗ trợ voucher.
 function voucherTableUnavailable(res) {
   if (coBangVoucher && coCotVoucherDonHang && coCotTrangThaiLuotVoucher && coCotMetadataVoucher) return false;
   res.status(503).json({ success: false, message: "Voucher cần các migration 004, 006 và 007 được áp dụng trước khi sử dụng" });
   return true;
 }
 
+// Lấy danh sách voucher và các trạng thái dùng trong bảng quản trị.
 app.get("/api/admin/vouchers", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
@@ -4108,6 +4134,7 @@ app.get("/api/admin/vouchers", xacThucToken, yeuCauQuyenQuanTri, async (req, res
   }
 });
 
+// Lấy chi tiết voucher và dữ liệu sử dụng cần hiển thị.
 app.get("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   const id = Number(req.params.id);
@@ -4142,6 +4169,7 @@ app.get("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (req,
   }
 });
 
+// Kiểm tra dữ liệu cấu hình trước khi tạo voucher.
 app.post("/api/admin/vouchers", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   try {
@@ -4161,6 +4189,7 @@ app.post("/api/admin/vouchers", xacThucToken, yeuCauQuyenQuanTri, async (req, re
   }
 });
 
+// Kiểm tra và cập nhật thông tin voucher đã có.
 app.put("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   const id = Number(req.params.id);
@@ -4190,6 +4219,7 @@ app.put("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (req,
   } finally { connection?.release(); }
 });
 
+// Bật hoặc tắt khả năng áp dụng voucher trong checkout.
 app.patch("/api/admin/vouchers/:id/active", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   const id = Number(req.params.id);
@@ -4204,6 +4234,7 @@ app.patch("/api/admin/vouchers/:id/active", xacThucToken, yeuCauQuyenQuanTri, as
   }
 });
 
+// Kiểm tra lịch sử liên quan trước khi xóa voucher.
 app.delete("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   const id = Number(req.params.id);
@@ -4217,7 +4248,7 @@ app.delete("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (r
     const [[history]] = await connection.execute(
       `SELECT
         (SELECT COUNT(*) FROM voucher_redemptions WHERE voucher_id = ?) AS redemption_count,
-        (SELECT COUNT(*) FROM orders WHERE NOT ${simulationCondition()} AND (voucher_id = ? OR (voucher_id IS NULL AND voucher_code = ?))) AS order_count`,
+        (SELECT COUNT(*) FROM orders WHERE voucher_id = ? OR (voucher_id IS NULL AND voucher_code = ?)) AS order_count`,
       [id, id, voucher.code],
     );
     if (Number(history.redemption_count) > 0 || Number(history.order_count) > 0) {
@@ -4234,6 +4265,7 @@ app.delete("/api/admin/vouchers/:id", xacThucToken, yeuCauQuyenQuanTri, async (r
   } finally { connection?.release(); }
 });
 
+// Lấy voucher đang áp dụng và tính điều kiện theo phiên nếu có.
 app.get("/api/vouchers/available", xacThucTokenTuyChon, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   try {
@@ -4266,6 +4298,7 @@ app.get("/api/vouchers/available", xacThucTokenTuyChon, async (req, res) => {
   }
 });
 
+// Kiểm tra mã với dữ liệu giỏ và tài khoản trước khi tạo đơn.
 app.post("/api/vouchers/validate", xacThucTokenTuyChon, async (req, res) => {
   if (voucherTableUnavailable(res)) return;
   try {
@@ -4395,6 +4428,7 @@ app.post("/api/vouchers/validate", xacThucTokenTuyChon, async (req, res) => {
   }
 });
 
+// Tạo đơn COD trong transaction, khóa tồn kho và kiểm tra yêu cầu trùng.
 async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitiated = false } = {}) {
   const checkoutCustomerId = customerIdOverride ?? req.user?.id ?? null;
   const isAccountCheckout = checkoutCustomerId !== null;
@@ -4602,6 +4636,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
     await connection.beginTransaction();
     transactionStarted = true;
 
+    // Khóa cấu hình khu vực trong lúc tính và lưu phí vào đơn.
     const [shippingRegions] = await connection.execute(
       "SELECT region_code, region_name, fee FROM shipping_regions WHERE region_code = ? AND is_active = TRUE FOR UPDATE",
       [shippingRegionCode],
@@ -4654,6 +4689,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
       }
     }
 
+    // Khóa sản phẩm theo thứ tự mã để các yêu cầu tạo đơn có thứ tự khóa nhất quán.
     const productsById = new Map();
     for (const productId of [...requestedIds].sort((a, b) => a - b)) {
       const [productRows] = await connection.execute(
@@ -4818,13 +4854,14 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
       }
     }
 
-    const orderItems = await Promise.all(requestedItems.map(async (item) => {
+    const optionsByVariant = await layAnhChupTuyChonVariant(connection, [...variantsById.keys()]);
+    const orderItems = requestedItems.map((item) => {
       const product = productsById.get(item.productId);
       const variant = item.variantId === null
         ? null
         : variantsById.get(item.variantId);
       const variantOptions = variant
-        ? await layAnhChupTuyChonVariant(connection, item.variantId)
+        ? optionsByVariant.get(item.variantId) || []
         : null;
       let variantOrderLine = null;
       if (variant) {
@@ -4862,7 +4899,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
           : null,
         stockBefore: variantOrderLine?.stockBefore ?? null,
       };
-    }));
+    });
 
     const subtotalCents = orderItems.reduce(
       (sum, item) => sum + item.lineTotalCents,
@@ -4873,7 +4910,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
       : null;
     const discountCents = voucherUse?.discountCents || 0n;
     const totalCents = subtotalCents + shippingFeeCents - discountCents;
-    const maxOrderCents = 99999999999999n; // DECIMAL(14,2)
+    const maxOrderCents = 99999999999999n; // Giới hạn giá trị theo độ chính xác của DECIMAL(14,2).
     if (totalCents > maxOrderCents) {
       throw new LoiApiDonHang(400, "Tổng tiền đơn hàng vượt giới hạn cho phép");
     }
@@ -5211,10 +5248,12 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
   }
 }
 
+// Tiếp nhận yêu cầu đặt đơn COD từ khách hoặc tài khoản đã đăng nhập.
 app.post("/api/orders", xacThucTokenTuyChon, (req, res) =>
   xuLyTaoDonHang(req, res),
 );
 
+// Chuẩn bị địa chỉ mặc định khi thao tác hồ sơ từ cổng quản trị.
 async function taoDiaChiMacDinhTuAdmin(customerId, adminId) {
   const connection = await pool.getConnection();
   let transactionStarted = false;
@@ -5303,6 +5342,7 @@ async function taoDiaChiMacDinhTuAdmin(customerId, adminId) {
   }
 }
 
+// Đưa đơn do nhân viên tạo qua cùng luồng kiểm tra giá và tồn kho.
 app.post(
   "/api/admin/orders",
   xacThucToken,
@@ -5335,6 +5375,7 @@ app.post(
   },
 );
 
+// Chỉ trả danh sách đơn thuộc tài khoản đang đăng nhập.
 app.get("/api/orders", xacThucToken, async (req, res) => {
   try {
     const page =
@@ -5365,7 +5406,7 @@ app.get("/api/orders", xacThucToken, async (req, res) => {
     const [orders] = await pool.execute(
       `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address,
               subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status, payment_method,
-              payment_status, created_at, updated_at, request_fingerprint, idempotency_key
+              payment_status, updated_at, ${orderTimingColumns()}
        FROM orders
        WHERE customer_id = ?${whereStatus}
        ORDER BY created_at DESC, id DESC
@@ -5399,13 +5440,14 @@ app.get("/api/orders", xacThucToken, async (req, res) => {
   }
 });
 
+// Kiểm tra quyền sở hữu trước khi đọc các dòng và mốc của đơn.
 app.get("/api/orders/:id", xacThucToken, async (req, res) => {
   try {
     const orderId = docSoNguyenDuong(req.params.id, "Mã đơn hàng");
     const [orders] = await pool.execute(
       `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address,
               subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status, payment_method,
-              payment_status, created_at, updated_at, request_fingerprint, idempotency_key
+              payment_status, updated_at, ${orderTimingColumns("orders", true)}, (${completedSalesCondition()}) AS review_eligible
        FROM orders
        WHERE id = ? AND customer_id = ?
        LIMIT 1`,
@@ -5438,158 +5480,204 @@ app.get("/api/orders/:id", xacThucToken, async (req, res) => {
   }
 });
 
-app.post("/api/orders/lookup", gioiHanTraCuuDonKhach, async (req, res) => {
-  try {
-    const orderId = docSoNguyenDuong(req.body?.order_id, "Mã đơn hàng");
-    const phone =
-      typeof req.body?.phone === "string" ? req.body.phone.trim() : "";
-    if (!/^[+\d][+\d\s().-]{5,19}$/.test(phone)) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Không tìm thấy đơn hàng phù hợp" });
-    }
-
+// Đối chiếu mã đơn với số điện thoại người nhận lưu trên đơn tại thời điểm đặt.
+app.post("/api/orders/lookup", limitGuestOrderLookup, createGuestOrderLookup({
+  async findOrder(orderId, phone) {
     const [orders] = await pool.execute(
-      `SELECT id, customer_id, user_address_id, recipient_name, recipient_phone,
-              shipping_address, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status,
-              payment_method, payment_status, created_at, updated_at
+      `SELECT id, subtotal, shipping_fee, total_amount, status,
+              ${coBangVoucher && coCotVoucherDonHang ? "discount_amount" : "0 AS discount_amount"},
+              payment_method, payment_status, ${orderTimingColumns("orders", true)}
        FROM orders
-       WHERE id = ? AND customer_id IS NULL AND recipient_phone = ?
+       WHERE id = ? AND recipient_phone = ?
        LIMIT 1`,
       [orderId, phone],
     );
-    if (!orders.length) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Không tìm thấy đơn hàng phù hợp" });
+    return orders[0];
+  },
+  async loadItems(id) {
+    const itemsByOrder = await layChiTietDonHang(pool, [id]);
+    return itemsByOrder.get(String(id)) || [];
+  },
+  serializeTiming: serializeOrderTiming,
+}));
+
+// Lấy số liệu tổng quan theo quyền của phiên và bộ lọc thời gian.
+async function loadDashboardOperations() {
+  const stock = coBangVariant
+    ? "COALESCE((SELECT SUM(v.stock) FROM product_variants v WHERE v.product_id = p.id), p.stock)"
+    : "p.stock";
+  const [[[lowStock]], [[reviews]]] = await Promise.all([
+    pool.execute(`SELECT COUNT(*) AS total FROM products p WHERE ${stock} BETWEEN 1 AND 5 AND p.active = 1`),
+    coCotDanhGiaTaiKhoan
+      ? pool.execute(`SELECT COUNT(*) AS total, COUNT(CASE WHEN r.is_visible = 0 THEN 1 END) AS hidden,
+          AVG(CASE WHEN r.is_visible = 1${coCotDanhGiaMau ? " AND r.is_sample = FALSE" : ""} THEN r.rating END) AS average_rating
+          FROM product_reviews r INNER JOIN products p ON p.id = r.product_id`)
+      : Promise.resolve([[]]),
+  ]);
+  return {
+    low_stock_products: Number(lowStock.total),
+    reviews_needing_attention: reviews ? Number(reviews.hidden) : null,
+    total_reviews: reviews ? Number(reviews.total) : null,
+    average_review_rating: reviews?.average_rating == null ? null : Number(reviews.average_rating),
+  };
+}
+
+// Lấy số liệu tổng quan theo quyền của phiên và bộ lọc thời gian.
+async function loadUnifiedDashboard(req, res) {
+  try {
+    // Kiểm tra chuỗi ngày lịch trước khi dùng cho truy vấn báo cáo.
+    const isCalendarDate = (value) => {
+      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const parsed = new Date(`${value}T00:00:00.000Z`);
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    };
+    // Xác định ngày báo cáo theo múi giờ Việt Nam.
+    const vnDay = (utcDate) => `DATE(DATE_ADD(${utcDate}, INTERVAL 7 HOUR))`;
+    const createdDay = vnDay("CAST(created_at AT TIME ZONE '+00:00' AS DATETIME)");
+    const today = vnDay('UTC_TIMESTAMP()');
+    let { from, to } = req.query;
+    const allDates = from === undefined && to === undefined;
+    if (allDates) {
+      const [[bounds]] = await pool.execute(`SELECT
+        COALESCE(DATE_FORMAT(MIN(${createdDay}), '%Y-%m-%d'), DATE_FORMAT(${today}, '%Y-%m-%d')) AS first_day,
+        COALESCE(DATE_FORMAT(MAX(${createdDay}), '%Y-%m-%d'), DATE_FORMAT(${today}, '%Y-%m-%d')) AS last_day
+        FROM orders`);
+      from = bounds.first_day;
+      to = bounds.last_day;
+    } else if (!isCalendarDate(from) || !isCalendarDate(to) || from > to) {
+      return res.status(400).json({
+        success: false,
+        message: "Khoảng ngày thống kê không hợp lệ",
+      });
+    }
+    const daySpan = (Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / 86400000;
+    if (!allDates && daySpan > 365) {
+      return res.status(400).json({
+        success: false,
+        message: "Khoảng thống kê tối đa là 366 ngày",
+      });
     }
 
-    const itemsByOrder = await layChiTietDonHang(pool, [orders[0].id]);
+    const periodValues = [Date.parse(`${from}T00:00:00+07:00`) / 1000,
+      Date.parse(`${to}T00:00:00+07:00`) / 1000 + 86400];
+    const period = (column = "created_at") => `${column} >= FROM_UNIXTIME(?) AND ${column} < FROM_UNIXTIME(?)`;
+    const financials = req.user.role === "admin";
+    const completed = completedSalesCondition();
+    const demoPaid = `${completed} AND ${demoOrderCondition()} AND payment_method = 'cod' AND payment_status = 'paid'`;
+    const completedValue = `COALESCE(SUM(CASE WHEN ${completed} THEN total_amount ELSE 0 END), 0)`;
+    const demoPaidValue = `COALESCE(SUM(CASE WHEN ${demoPaid} THEN total_amount ELSE 0 END), 0)`;
+    const orderCounts = `COUNT(CASE WHEN ${completed} THEN 1 END) AS completed_order_count,
+      COUNT(CASE WHEN ${demoPaid} THEN 1 END) AS demo_paid_order_count`;
+    const [productRows, orderCountRows, customerRows, statusRows, seriesRows, recentRows, topProductRows, operations, receiptRows] = await Promise.all([
+      pool.execute("SELECT COUNT(*) AS total FROM products"),
+      pool.execute(`SELECT COUNT(*) AS total, ${orderCounts}
+        ${financials ? `, ${completedValue} AS total_value, ${demoPaidValue} AS demo_paid_value` : ""}
+        FROM orders WHERE ${period()}`, periodValues),
+      financials ? pool.execute("SELECT COUNT(*) AS total FROM users WHERE role = 'customer'") : null,
+      pool.execute(`SELECT status AS status_key, COUNT(*) AS count FROM orders WHERE ${period()} GROUP BY status`, periodValues),
+      pool.execute(`SELECT DATE_FORMAT(${createdDay}, '%Y-%m-%d') AS date,
+        COUNT(*) AS order_count, ${orderCounts}
+        ${financials ? `, ${completedValue} AS completed_value, ${demoPaidValue} AS demo_paid_value` : ""}
+        FROM orders
+        WHERE ${period()}
+        GROUP BY date ORDER BY date ASC`, periodValues),
+      pool.execute(`SELECT o.id, o.status, ${orderTimingColumns("o")},
+        ${financials ? "o.total_amount," : ""}
+        COALESCE(NULLIF(u.full_name, ''), NULLIF(o.recipient_name, ''), 'Khách vãng lai') AS customer_name
+        FROM orders o LEFT JOIN users u ON u.id = o.customer_id
+        WHERE ${period("o.created_at")}
+        ORDER BY o.created_at DESC, o.id DESC LIMIT 8`, periodValues),
+      pool.execute(`SELECT oi.product_id, COALESCE(p.name, oi.product_name) AS name,
+        MAX(oi.product_image) AS image,
+        SUM(oi.quantity) AS quantity_sold
+        ${financials ? ", SUM(oi.line_total) AS sales_value" : ""}
+        FROM order_items oi
+        INNER JOIN orders o ON o.id = oi.order_id
+        LEFT JOIN products p ON p.id = oi.product_id
+        WHERE ${completedSalesCondition("o")} AND ${period("o.created_at")}
+        GROUP BY oi.product_id, oi.product_name, p.name
+        ORDER BY quantity_sold DESC, ${financials ? "sales_value DESC, " : ""}oi.product_id ASC LIMIT 5`, periodValues),
+      loadDashboardOperations(),
+      financials && codReceiptsReady ? pool.execute(`SELECT COALESCE(SUM(o.total_amount), 0) AS confirmed_amount
+        FROM orders o
+        WHERE ${period('o.created_at')} AND ${completedSalesCondition('o')}
+          AND NOT ${demoOrderCondition('o')} AND o.payment_method = 'cod' AND o.payment_status = 'paid'
+          AND EXISTS (SELECT 1 FROM order_cod_receipts r WHERE r.order_id = o.id
+            AND TRIM(r.reference) <> '' AND r.confirmed_at <= UTC_TIMESTAMP(6))`, periodValues) : null,
+    ]);
+    const number = (value) => Number(value) || 0;
     return res.json({
       success: true,
-      data: chuanHoaDonHang(
-        orders[0],
-        itemsByOrder.get(String(orders[0].id)) || [],
-      ),
+      period: { from, to },
+      stats: {
+        total_products: number(productRows[0][0].total),
+        total_orders: number(orderCountRows[0][0].total),
+        completed_order_count: number(orderCountRows[0][0].completed_order_count),
+        demo_paid_order_count: number(orderCountRows[0][0].demo_paid_order_count),
+        ...operations,
+        ...(financials ? {
+          total_customers: number(customerRows[0][0].total),
+          total_completed_value: number(orderCountRows[0][0].total_value),
+          demo_paid_value: number(orderCountRows[0][0].demo_paid_value),
+          confirmed_cod_amount: receiptRows === null ? null : number(receiptRows[0][0].confirmed_amount),
+        } : {}),
+      },
+      orders_by_status: statusRows[0].map((row) => ({ status: row.status_key, count: number(row.count) })),
+      series: seriesRows[0].map((row) => ({
+        date: row.date,
+        order_count: number(row.order_count),
+        completed_order_count: number(row.completed_order_count),
+        demo_paid_order_count: number(row.demo_paid_order_count),
+        ...(financials ? {
+          completed_value: number(row.completed_value),
+          demo_paid_value: number(row.demo_paid_value),
+        } : {}),
+      })),
+      recent_orders: recentRows[0].map((row) => ({
+        id: Number(row.id),
+        customer_name: row.customer_name,
+        ...serializeOrderTiming(row),
+        ...(financials ? { total_amount: number(row.total_amount) } : {}),
+        status: row.status,
+      })),
+      top_products: topProductRows[0].map((row) => ({
+        product_id: row.product_id === null ? null : Number(row.product_id),
+        name: row.name,
+        image: row.image || null,
+        quantity_sold: number(row.quantity_sold),
+        ...(financials ? { sales_value: number(row.sales_value) } : {}),
+      })),
     });
   } catch (error) {
-    if (error instanceof LoiApiDonHang) {
-      return res
-        .status(error.status)
-        .json({ success: false, message: "Thông tin tra cứu không hợp lệ" });
-    }
-    console.error("Lỗi tra cứu đơn khách:", error.code || "UNKNOWN");
-    return res
-      .status(500)
-      .json({ success: false, message: "Không thể tra cứu đơn hàng" });
+    console.error("Lỗi lấy thống kê Dashboard:", error.code || "UNKNOWN");
+    return res.status(500).json({
+      success: false,
+      message: "Không thể tải thống kê quản trị",
+    });
+  }
+}
+
+// Cung cấp dữ liệu tổng quan theo quyền Admin.
+app.get("/api/admin/dashboard", xacThucToken, yeuCauQuyenQuanTri, loadUnifiedDashboard);
+// Dùng bộ tổng hợp chung với phạm vi số liệu dành cho nhân viên.
+app.get("/api/employee/dashboard/overview", xacThucToken, yeuCauQuyenNhanVien, loadUnifiedDashboard);
+
+// Dấu phiên bản chỉ đọc giúp các tab quản lý biết khi nào cần tải lại danh sách.
+app.get("/api/admin/orders/revision", xacThucToken, yeuCauQuyenNhanVien, async (_req, res) => {
+  try {
+    const queueFields = staffQueueReady ? `, ${checkColumns}` : "";
+    const queueTables = staffQueueReady ? queueJoin("order", "o") : "";
+    const [rows] = await pool.query(`SELECT o.id, o.status, o.payment_status, o.created_at, o.updated_at${queueFields}
+      FROM orders o${queueTables} ORDER BY o.id`);
+    const revision = crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+    return res.json({ success: true, revision });
+  } catch (error) {
+    console.error("Lỗi kiểm tra phiên bản danh sách đơn:", error.code || "UNKNOWN");
+    return res.status(500).json({ success: false, message: "Không thể kiểm tra cập nhật đơn hàng" });
   }
 });
 
-app.get(
-  "/api/admin/dashboard",
-  xacThucToken,
-  yeuCauQuyenQuanTri,
-  async (req, res) => {
-    try {
-      const isCalendarDate = (value) => {
-        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-        const parsed = new Date(`${value}T00:00:00.000Z`);
-        return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-      };
-      const from = req.query.from;
-      const to = req.query.to;
-      if (!isCalendarDate(from) || !isCalendarDate(to) || from > to) {
-        return res.status(400).json({
-          success: false,
-          message: "Khoảng ngày thống kê không hợp lệ",
-        });
-      }
-      const daySpan = (Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / 86400000;
-      if (daySpan > 365) {
-        return res.status(400).json({
-          success: false,
-          message: "Khoảng thống kê tối đa là 366 ngày",
-        });
-      }
-
-      const periodValues = [from, to];
-      const scope = req.query.scope ?? "actual";
-      if (!["actual", "simulation"].includes(scope)) {
-        return res.status(400).json({ success: false, message: "Phạm vi thống kê không hợp lệ." });
-      }
-      const orderScope = scope === "simulation" ? simulationCondition() : actualOrdersCondition();
-      const orderScopeAlias = scope === "simulation" ? simulationCondition("o") : actualOrdersCondition("o");
-      const [productRows, orderCountRows, customerRows, revenueRows, statusRows, seriesRows, recentRows, topProductRows] = await Promise.all([
-        pool.execute("SELECT COUNT(*) AS total FROM products"),
-        pool.execute(`SELECT COUNT(*) AS total FROM orders WHERE ${orderScope} AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, periodValues),
-        pool.execute("SELECT COUNT(*) AS total FROM users WHERE role = 'customer'"),
-        pool.execute(`SELECT COALESCE(SUM(total_amount), 0) AS total FROM orders WHERE ${orderScope} AND status = 'completed' AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`, periodValues),
-        pool.execute(`SELECT status, COUNT(*) AS count FROM orders WHERE ${orderScope} AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY) GROUP BY status`, periodValues),
-        pool.execute(`SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS date,
-          COUNT(*) AS order_count,
-          COALESCE(SUM(CASE WHEN status = 'completed' THEN total_amount ELSE 0 END), 0) AS revenue
-          FROM orders
-          WHERE ${orderScope} AND created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)
-          GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
-          ORDER BY DATE_FORMAT(created_at, '%Y-%m-%d') ASC`, periodValues),
-        pool.execute(`SELECT o.id, o.recipient_name, o.created_at, o.total_amount, o.status,
-          COALESCE(NULLIF(u.full_name, ''), NULLIF(o.recipient_name, ''), 'Khách vãng lai') AS customer_name
-          FROM orders o LEFT JOIN users u ON u.id = o.customer_id
-          WHERE ${orderScopeAlias} AND o.created_at >= ? AND o.created_at < DATE_ADD(?, INTERVAL 1 DAY)
-          ORDER BY o.created_at DESC, o.id DESC LIMIT 8`, periodValues),
-        pool.execute(`SELECT oi.product_id, COALESCE(p.name, oi.product_name) AS name,
-          MAX(oi.product_image) AS image,
-          SUM(oi.quantity) AS quantity_sold,
-          SUM(oi.line_total) AS revenue
-          FROM order_items oi
-          INNER JOIN orders o ON o.id = oi.order_id
-          LEFT JOIN products p ON p.id = oi.product_id
-          WHERE ${orderScopeAlias} AND o.status = 'completed' AND o.created_at >= ? AND o.created_at < DATE_ADD(?, INTERVAL 1 DAY)
-          GROUP BY oi.product_id, oi.product_name, p.name
-          ORDER BY quantity_sold DESC, revenue DESC LIMIT 5`, periodValues),
-      ]);
-      const number = (value) => Number(value) || 0;
-      return res.json({
-        success: true,
-        scope,
-        period: { from, to },
-        stats: {
-          total_products: number(productRows[0][0].total),
-          total_orders: number(orderCountRows[0][0].total),
-          total_customers: number(customerRows[0][0].total),
-          total_revenue: number(revenueRows[0][0].total),
-        },
-        orders_by_status: statusRows[0].map((row) => ({ status: row.status, count: number(row.count) })),
-        series: seriesRows[0].map((row) => ({
-          date: row.date,
-          order_count: number(row.order_count),
-          revenue: number(row.revenue),
-        })),
-        recent_orders: recentRows[0].map((row) => ({
-          id: Number(row.id),
-          customer_name: row.customer_name,
-          created_at: row.created_at,
-          total_amount: number(row.total_amount),
-          status: row.status,
-        })),
-        top_products: topProductRows[0].map((row) => ({
-          product_id: row.product_id === null ? null : Number(row.product_id),
-          name: row.name,
-          image: row.image || null,
-          quantity_sold: number(row.quantity_sold),
-          revenue: number(row.revenue),
-        })),
-      });
-    } catch (error) {
-      console.error("Lỗi lấy thống kê Dashboard Admin:", error.code || "UNKNOWN");
-      return res.status(500).json({
-        success: false,
-        message: "Không thể tải thống kê quản trị",
-      });
-    }
-  },
-);
-
+// Xây điều kiện lọc theo dấu kiểm tra phục vụ hàng đợi tác nghiệp.
 function dieuKienLocKiemTra(staffCheck = "all") {
   if (!["all", "unchecked", "checked"].includes(staffCheck)) {
     throw new LoiApiDonHang(400, "Bộ lọc kiểm tra không hợp lệ");
@@ -5601,6 +5689,7 @@ function dieuKienLocKiemTra(staffCheck = "all") {
   return staffCheck === "checked" ? "qc.target_id IS NOT NULL" : "qc.target_id IS NULL";
 }
 
+// Lọc và phân trang các đơn phục vụ màn hình tác nghiệp.
 app.get(
   "/api/admin/orders",
   xacThucToken,
@@ -5654,8 +5743,7 @@ app.get(
         `SELECT o.id, o.customer_id, customer.full_name AS customer_name, customer.email AS customer_email,
               o.user_address_id, o.recipient_name, o.recipient_phone, o.shipping_address,
               o.subtotal, o.shipping_fee${cotKhuVucVanChuyenDonHangSelect("o.")}, o.total_amount${cotVoucherDonHangSelect("o.")},
-              o.status, o.payment_method, o.payment_status, o.created_at, o.updated_at,
-              o.request_fingerprint, o.idempotency_key${staffQueueReady ? `, ${checkColumns}` : ""}
+              o.status, o.payment_method, o.payment_status, o.updated_at, ${orderTimingColumns("o", true)}${staffQueueReady ? `, ${checkColumns}` : ""}
        FROM orders o LEFT JOIN users customer ON customer.id = o.customer_id${checkJoin}${where}
        ORDER BY o.created_at DESC, o.id DESC
        LIMIT ? OFFSET ?`,
@@ -5695,6 +5783,7 @@ app.get(
   },
 );
 
+// Kiểm tra chuyển trạng thái và xử lý các tác động COD, tồn kho và voucher trong transaction.
 app.patch(
   "/api/admin/orders/:id/status",
   xacThucToken,
@@ -5702,10 +5791,9 @@ app.patch(
   async (req, res) => {
     let connection;
     let transactionStarted = false;
-    let discardConnection = false;
     try {
       const orderId = docSoNguyenDuong(req.params.id, "Mã đơn hàng");
-      const { status } = req.body || {};
+      const { status, cod_collected: codCollected } = req.body || {};
       if (!ORDER_STATUSES.has(status))
         throw new LoiApiDonHang(400, "Trạng thái đơn hàng không hợp lệ");
       const transitions = {
@@ -5719,12 +5807,25 @@ app.patch(
       connection = await pool.getConnection();
       await connection.beginTransaction();
       transactionStarted = true;
+      // Mọi quyết định chuyển trạng thái dùng bản ghi đã khóa, kể cả khi yêu cầu được gửi lại.
       const [[currentOrder]] = await connection.execute(
-        "SELECT id, status FROM orders WHERE id = ? FOR UPDATE", [orderId],
+        `SELECT id, status, payment_method, payment_status, (created_at > CURRENT_TIMESTAMP) AS is_future
+         FROM orders WHERE id = ? FOR UPDATE`, [orderId],
       );
       if (!currentOrder) throw new LoiApiDonHang(404, "Không tìm thấy đơn hàng");
+      if (Number(currentOrder.is_future)) {
+        throw new LoiApiDonHang(409, "Thời điểm đặt đơn trong tương lai cần được đối soát trước khi cập nhật");
+      }
       if (currentOrder.status !== status && !transitions[currentOrder.status]?.includes(status)) {
         throw new LoiApiDonHang(409, "Không thể chuyển đơn hàng theo thứ tự trạng thái hiện tại");
+      }
+      // Xác nhận thu COD là điều kiện hoàn thành mới và không sửa căn cứ thanh toán của đơn cũ.
+      const completingCod = status === "completed" && currentOrder.payment_method === "cod";
+      if (completingCod && currentOrder.status === "completed" && currentOrder.payment_status !== "paid") {
+        throw new LoiApiDonHang(409, "Đơn đã hoàn thành trước đây. Cần đối soát căn cứ thu COD riêng.");
+      }
+      if (completingCod && currentOrder.status !== "completed" && codCollected !== true) {
+        throw new LoiApiDonHang(409, "Cần xác nhận đã giao thành công và thu đủ tiền COD để hoàn thành đơn");
       }
       if (currentOrder.status !== status) {
         if (status === "cancelled") {
@@ -5871,14 +5972,26 @@ app.patch(
             [orderId],
           );
         }
-        await connection.execute("UPDATE orders SET status = ? WHERE id = ?", [status, orderId]);
+        // Khóa hàng đơn giữ xác nhận, trạng thái và mốc hoàn thành trong cùng transaction.
+        const paymentUpdate = completingCod ? ", payment_status = 'paid'" : "";
+        await connection.execute(`UPDATE orders SET status = ?${paymentUpdate} WHERE id = ?`, [status, orderId]);
+        if (status === "completed" && orderCompletionAuditReady) {
+          await connection.execute(
+            `INSERT INTO order_completion_dates (order_id, completed_at, source)
+             VALUES (?, CURRENT_TIMESTAMP(6), 'status_transition')
+             ON DUPLICATE KEY UPDATE completed_at = CURRENT_TIMESTAMP(6), source = 'status_transition'`,
+            [orderId],
+          );
+        }
       }
       await connection.commit();
       transactionStarted = false;
+      connection.release();
+      connection = null;
       const [orders] = await pool.execute(
         `SELECT id, customer_id, user_address_id, recipient_name, recipient_phone,
               shipping_address, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status,
-                payment_method, payment_status, created_at, updated_at
+                payment_method, payment_status, updated_at, ${orderTimingColumns("orders", true)}
        FROM orders WHERE id = ? LIMIT 1`,
         [orderId],
       );
@@ -5899,7 +6012,8 @@ app.patch(
       });
     } catch (error) {
       if (transactionStarted && connection) {
-        try { await connection.rollback(); } catch { /* rollback best effort */ }
+        try { await connection.rollback(); }
+        catch { connection.destroy(); connection = null; }
       }
       if (error instanceof LoiApiDonHang) {
         return res
@@ -6044,13 +6158,13 @@ app.get(
       );
       const [[orderSummary]] = await pool.execute(
         `SELECT COUNT(*) AS order_count,
-          SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_order_count,
-          COALESCE(SUM(CASE WHEN status = 'completed' THEN total_amount ELSE 0 END), 0) AS completed_order_value
-         FROM orders WHERE customer_id = ? AND ${actualOrdersCondition()}`,
+          SUM(CASE WHEN ${completedSalesCondition()} THEN 1 ELSE 0 END) AS completed_order_count,
+          COALESCE(SUM(CASE WHEN ${completedSalesCondition()} THEN total_amount ELSE 0 END), 0) AS completed_order_value
+         FROM orders WHERE customer_id = ?`,
         [customerId],
       );
       const [recentOrders] = await pool.execute(
-        `SELECT id, status, total_amount, created_at, request_fingerprint FROM orders
+        `SELECT id, status, total_amount, ${orderTimingColumns()} FROM orders
          WHERE customer_id = ? ORDER BY created_at DESC, id DESC`,
         [customerId],
       );
@@ -6088,8 +6202,7 @@ app.get(
           },
           orders: recentOrders.map((order) => ({
             id: String(order.id), status: order.status,
-            is_simulation: isSimulation(order.request_fingerprint),
-            total_amount: Number(order.total_amount), created_at: order.created_at,
+            total_amount: Number(order.total_amount), ...serializeOrderTiming(order),
           })),
           reviews_available: coCotDanhGiaTaiKhoan,
           reviews: customerReviews.map(chuanHoaDanhGia),
@@ -6216,6 +6329,7 @@ app.put("/api/products/:id/images/order", xacThucToken, yeuCauQuyenQuanTri, asyn
   }
 });
 
+// Gỡ liên kết ảnh của đúng sản phẩm và dọn tệp khi hết tham chiếu.
 app.delete("/api/products/:id/images/:imageId", xacThucToken, yeuCauQuyenQuanTri, async (req, res) => {
   if (!coBangAnhSanPham) return res.status(503).json({ success: false, message: "Thư viện ảnh sản phẩm chưa được kích hoạt trong cơ sở dữ liệu" });
   const productId = Number(req.params.id);
@@ -6249,26 +6363,45 @@ app.delete("/api/products/:id/images/:imageId", xacThucToken, yeuCauQuyenQuanTri
   }
 });
 
-// Lấy danh sách sản phẩm
+// Điều kiện chung cho đánh giá hiển thị tại cửa hàng và điểm tổng hợp sản phẩm.
+function publicReviewConditions(alias = "") {
+  const column = alias ? alias + "." : "";
+  const filters = [];
+  if (coCotDanhGiaTaiKhoan) filters.push(`${column}is_visible = TRUE`);
+  if (coCotDanhGiaMau) filters.push(`${column}is_sample = FALSE`);
+  return filters;
+}
+
+// Trả danh mục hoặc một sản phẩm kèm tối đa bốn sản phẩm liên quan.
 app.get("/api/products", xacThucTokenTuyChon, async (req, res) => {
   try {
+    const relatedId = req.query.related_to === undefined
+      ? null
+      : docSoNguyenDuong(req.query.related_to, "Mã sản phẩm");
+    const reviewFilters = publicReviewConditions("r");
     const reviewJoin = coBangDanhGia
       ? `LEFT JOIN (
           SELECT r.product_id, ROUND(AVG(r.rating), 1) AS average_rating, COUNT(*) AS review_count
-          FROM product_reviews r${coCotDanhGiaTaiKhoan ? " WHERE r.is_visible = TRUE" : ""}
+          FROM product_reviews r${reviewFilters.length ? ` WHERE ${reviewFilters.join(" AND ")}` : ""}
           GROUP BY r.product_id
         ) review_stats ON review_stats.product_id = p.id`
       : "";
     const reviewColumns = coBangDanhGia
       ? "COALESCE(review_stats.average_rating, 0) AS average_rating, COALESCE(review_stats.review_count, 0) AS review_count"
       : "0 AS average_rating, 0 AS review_count";
-    const businessProductFilter = req.user?.role === "admin"
+    const relatedJoin = relatedId === null ? "" : `INNER JOIN products selected
+      ON selected.id = ? AND selected.active = TRUE AND BINARY selected.category = BINARY p.category`;
+    const businessProductFilter = relatedId === null && req.user?.role === "admin"
       ? ""
       : "WHERE p.active = TRUE";
-    const [rows] = await pool.query(
+    const orderBy = relatedId === null
+      ? "ORDER BY p.created_at DESC"
+      : "ORDER BY (p.id = selected.id) DESC, p.created_at DESC, p.id ASC LIMIT 5";
+    const [rows] = await pool.execute(
       `SELECT p.*, ${reviewColumns}
-       FROM products p ${reviewJoin} ${businessProductFilter}
-       ORDER BY p.created_at DESC`,
+       FROM products p ${relatedJoin} ${reviewJoin} ${businessProductFilter}
+       ${orderBy}`,
+      relatedId === null ? [] : [relatedId],
     );
 
     const products = rows.map(chuanHoaSanPham);
@@ -6351,6 +6484,9 @@ app.get("/api/products", xacThucTokenTuyChon, async (req, res) => {
       data: products,
     });
   } catch (error) {
+    if (error instanceof LoiApiDonHang) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error("Lỗi lấy sản phẩm:", error.message);
 
     res.status(500).json({
@@ -6375,7 +6511,7 @@ app.get("/api/products/best-sellers", async (req, res) => {
       SELECT oi.product_id, SUM(oi.quantity) AS total_sold
       FROM orders AS o
       INNER JOIN order_items AS oi ON oi.order_id = o.id
-      WHERE o.status = ? AND ${actualOrdersCondition("o")} AND oi.product_id IS NOT NULL
+      WHERE ${completedSalesCondition("o")} AND oi.product_id IS NOT NULL
       GROUP BY oi.product_id
     ) AS sold ON sold.product_id = p.id`;
 
@@ -6385,7 +6521,6 @@ app.get("/api/products/best-sellers", async (req, res) => {
         `SELECT COUNT(*) AS total
          FROM products AS p ${salesJoin}
          WHERE p.active = TRUE AND sold.total_sold > 0`,
-        ["completed"],
       ),
       pool.execute(
         `SELECT p.*, sold.total_sold AS sold_quantity
@@ -6393,7 +6528,7 @@ app.get("/api/products/best-sellers", async (req, res) => {
          WHERE p.active = TRUE AND sold.total_sold > 0
          ORDER BY sold.total_sold DESC, p.id ASC
          LIMIT 5 OFFSET ?`,
-        ["completed", offset],
+        [offset],
       ),
     ]);
 
@@ -6401,9 +6536,7 @@ app.get("/api/products/best-sellers", async (req, res) => {
     const productIds = rows.map((row) => row.id);
     if (coBangDanhGia && productIds.length) {
       const placeholders = productIds.map(() => "?").join(", ");
-      const reviewVisibilityFilter = coCotDanhGiaTaiKhoan
-        ? " AND is_visible = TRUE"
-        : "";
+      const reviewVisibilityFilter = publicReviewConditions().map((condition) => ` AND ${condition}`).join("");
       const [reviewRows] = await pool.execute(
         `SELECT product_id, ROUND(AVG(rating), 1) AS average_rating, COUNT(*) AS review_count
          FROM product_reviews
@@ -6545,15 +6678,10 @@ app.get("/api/products/:id/reviews", xacThucTokenTuyChon, async (req, res) => {
       });
     }
 
-    const reviewVisibilityFilter = coCotDanhGiaTaiKhoan
-      ? " AND is_visible = TRUE"
-      : "";
+    const reviewVisibilityFilter = publicReviewConditions().map((condition) => ` AND ${condition}`).join("");
     const customerReviewFields = coCotDanhGiaTaiKhoan
       ? ", CASE WHEN customer_id = ? THEN TRUE ELSE FALSE END AS is_mine"
       : "";
-    const sampleReviewField = coCotDanhGiaMau
-      ? ", is_sample"
-      : ", FALSE AS is_sample";
     const [summaryRows] = await pool.execute(
       `SELECT
         COUNT(*) AS totalReviews,
@@ -6596,7 +6724,7 @@ app.get("/api/products/:id/reviews", xacThucTokenTuyChon, async (req, res) => {
         customer_name,
         rating,
         comment,
-        media${sampleReviewField}${customerReviewFields},
+        media${customerReviewFields},
         created_at
        FROM product_reviews
        WHERE product_id = ?${reviewVisibilityFilter}
@@ -6674,7 +6802,7 @@ app.get(
         `SELECT EXISTS(
           SELECT 1 FROM orders o
           INNER JOIN order_items oi ON oi.order_id = o.id
-          WHERE o.customer_id = ? AND o.status = 'completed' AND oi.product_id = ? AND ${actualOrdersCondition("o")}
+          WHERE o.customer_id = ? AND oi.product_id = ? AND ${completedSalesCondition("o")}
         ) AS has_completed_purchase`,
         [req.user.id, productId],
       );
@@ -6730,7 +6858,7 @@ app.post(
         `SELECT EXISTS(
           SELECT 1 FROM orders o
           INNER JOIN order_items oi ON oi.order_id = o.id
-          WHERE o.customer_id = ? AND o.status = 'completed' AND oi.product_id = ? AND ${actualOrdersCondition("o")}
+          WHERE o.customer_id = ? AND oi.product_id = ? AND ${completedSalesCondition("o")}
         ) AS has_completed_purchase`,
         [req.user.id, productId],
       );
@@ -6760,6 +6888,7 @@ app.post(
            VALUES (?, ?, ?, ?, ?, ?, TRUE)`,
           [productId, user.full_name, req.user.id, rating, comment || null, JSON.stringify(media)],
         );
+
         commitAttempted = true;
         await connection.commit();
       } catch (error) {
@@ -6878,6 +7007,7 @@ app.delete("/api/products/:id/reviews/:reviewId", xacThucToken, async (req, res)
   }
 });
 
+// Xác nhận dữ liệu đơn phù hợp trước khi gắn đánh giá mẫu.
 async function kiemTraDonDanhGiaMau(connection, orderId, productId, customerId = null) {
   const [[order]] = await connection.execute(
     `SELECT o.id, o.customer_id, o.status, u.full_name
@@ -6903,6 +7033,7 @@ async function kiemTraDonDanhGiaMau(connection, orderId, productId, customerId =
   return order;
 }
 
+// Kiểm tra sản phẩm và dữ liệu đơn trước khi lưu đánh giá mẫu.
 app.post(
   "/api/admin/reviews/sample",
   xacThucToken,
@@ -6975,6 +7106,7 @@ app.post(
   },
 );
 
+// Chỉ cập nhật nội dung của đánh giá có nhãn mẫu.
 app.put(
   "/api/admin/reviews/:id/sample",
   xacThucToken,
@@ -7248,6 +7380,7 @@ app.get(
   },
 );
 
+// Lấy nội dung và ảnh đánh giá để tài khoản có quyền kiểm duyệt xem chi tiết.
 app.get(
   "/api/admin/reviews/:id",
   xacThucToken,
@@ -7631,6 +7764,7 @@ registerStaffQueueRoutes(app, {
   reviewsEnabled: () => coCotDanhGiaTaiKhoan,
 });
 
+
 registerProductDeleteRoute(app, {
   pool,
   authenticate: xacThucToken,
@@ -7639,9 +7773,7 @@ registerProductDeleteRoute(app, {
   deleteGalleryImage: xoaAnhGalleryNeuKhongDuocThamChieu,
 });
 
-// =========================
 // KHỞI ĐỘNG BACKEND
-// =========================
 
 // Kiểm tra kết nối dữ liệu rồi khởi chạy máy chủ HTTP.
 async function khoiDongMayChu() {
@@ -7661,6 +7793,8 @@ async function khoiDongMayChu() {
       const [tableRows] = await boKetNoiGoc.query("SHOW TABLES");
       const tableNames = tableRows.map((row) => Object.values(row)[0]);
       staffQueueReady = tableNames.includes("staff_queue_checks");
+      orderCompletionAuditReady = tableNames.includes("order_completion_dates");
+      codReceiptsReady = tableNames.includes("order_cod_receipts");
       coSoDuLieuDungTenViet = tableNames.includes("san_pham") && !tableNames.includes("products");
       coBangVariant = tableNames.includes("product_variants");
       coBangVariantCart = tableNames.includes("cart_items");
@@ -7718,6 +7852,7 @@ async function khoiDongMayChu() {
         coRoleNhanVien = roleType.includes("employee") || roleType.includes("nhan_vien");
         coCotTrangThaiNguoiDung = userColumnMap.has(coSoDuLieuDungTenViet ? "dang_hoat_dong" : "is_active");
         coCotDoiMatKhauLanDau = userColumnMap.has(coSoDuLieuDungTenViet ? "doi_mat_khau_lan_dau" : "must_change_password");
+        coCotPhienDangNhap = userColumnMap.has("session_version");
       }
       const productTableForDetails = tableNames.includes("products")
         ? "products"
@@ -7756,6 +7891,7 @@ async function khoiDongMayChu() {
         const [columns] = await boKetNoiGoc.query("SHOW COLUMNS FROM employee_invitations");
         const [indexes] = await boKetNoiGoc.query("SHOW INDEX FROM employee_invitations");
         const columnNames = new Set(columns.map((column) => column.Field));
+        // Xác minh tên và cột của chỉ mục duy nhất tại lúc khởi động.
         const hasUniqueIndex = (name, column) => indexes.some((index) =>
           index.Key_name === name && Number(index.Non_unique) === 0 && index.Column_name === column,
         );
@@ -7844,12 +7980,20 @@ async function khoiDongMayChu() {
       connection.release();
     }
 
-    const server = app.listen(PORT, async () => {
+    const localWebsite = process.env.ANH_NGUYET_LOCAL_WEBSITE === "1";
+    if (localWebsite) {
+      // Bộ mở Windows phục vụ đúng thư mục Frontend, cùng origin với API.
+      app.use(express.static(path.resolve(__dirname, "../frontend")));
+    }
+    const listenOptions = localWebsite
+      ? { port: Number(PORT), host: "127.0.0.1" }
+      : { port: Number(PORT) };
+    const server = app.listen(listenOptions, async () => {
       console.log(`Backend Ánh Nguyệt đang chạy tại port ${PORT}`);
       try {
         const [healthResponse, productsResponse] = await Promise.all([
-          fetch(`http://127.0.0.1:${PORT}/api/health`),
-          fetch(`http://127.0.0.1:${PORT}/api/products`),
+          fetch(`http://127.0.0.1:${PORT}/api/health`, { signal: AbortSignal.timeout(5000) }),
+          fetch(`http://127.0.0.1:${PORT}/api/products`, { signal: AbortSignal.timeout(10000) }),
         ]);
         const [health, products] = await Promise.all([
           healthResponse.json(),

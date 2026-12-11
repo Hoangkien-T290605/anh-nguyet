@@ -14,8 +14,10 @@
   </head>
   <body data-page="home">
     <div class="site-shell">
+      <!-- Đầu trang dùng chung do JavaScript nạp, gồm điều hướng và tình trạng phiên. -->
       <div id="site-header"></div>
       <div id="page-content">
+        <!-- Nội dung chính của trang, tách khỏi các thành phần điều hướng dùng chung. -->
         <main id="home" class="mx-auto w-full">
           <section class="hero" aria-label="Banner Ánh Nguyệt">
             <img
@@ -41,6 +43,7 @@
                 Xem tất cả danh mục <span>→</span>
               </a>
             </div>
+            <!-- JavaScript điền danh mục vào lưới sau khi tải dữ liệu. -->
             <div
               class="category-grid"
               id="category-grid"
@@ -69,10 +72,12 @@
             >
               Đang tải sản phẩm...
             </p>
+            <!-- JavaScript dùng cùng lưới để hiện sản phẩm bán chạy và kết quả tìm kiếm. -->
             <div class="product-grid" id="product-grid" hidden></div>
           </section>
         </main>
       </div>
+      <!-- Vùng JavaScript dựng chân trang dùng chung của cửa hàng. -->
       <div id="footer-container"></div>
     </div>
     <div

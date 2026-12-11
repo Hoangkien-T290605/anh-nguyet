@@ -1,3 +1,4 @@
+// Kiểm thử origin được phép và đường dẫn chấp nhận lời mời nhân viên.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const {
@@ -27,3 +28,4 @@ test("missing and unsafe frontend origins give explicit configuration guidance",
   );
   assert.equal(resolveFrontendBaseUrl("http://localhost:5500", true), "http://localhost:5500");
 });
+// Kiểm thử cấu hình origin và liên kết mời nhân viên.
