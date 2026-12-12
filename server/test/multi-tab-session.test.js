@@ -85,7 +85,12 @@ test("checkout exposes address form, map and has no prohibited guidance", () => 
     "utf8",
   );
   assert.match(checkoutSource, /hienThiBieuMauDiaChi/);
-  assert.match(checkoutSource, /nominatim\.openstreetmap\.org/);
+  const mapSource = fs.readFileSync(
+    path.resolve(__dirname, "../../frontend/src/js/components/delivery-map.js"),
+    "utf8",
+  );
+  assert.match(checkoutSource, /mountDeliveryPicker/);
+  assert.match(mapSource, /nominatim\.openstreetmap\.org/);
   assert.match(checkoutSource, /data-address-form/);
   assert.match(checkoutSource, /moPopupDiaChi/);
   assert.match(checkoutSource, /checkout-address-dialog-open/);
@@ -94,8 +99,8 @@ test("checkout exposes address form, map and has no prohibited guidance", () => 
   assert.match(checkoutCss, /\.checkout-address-dialog\s*\{/);
   assert.match(checkoutCss, /inset:\s*50%/);
   assert.match(checkoutSource, /moPopupDiaChi\(\{ guest: true \}\)/);
-  assert.match(checkoutSource, /navigator\.geolocation/);
-  assert.match(checkoutSource, /L\.Control\.extend/);
+  assert.match(mapSource, /navigator\.geolocation/);
+  assert.match(mapSource, /L\.control\(/);
   assert.match(checkoutSource, /data-address-dialog-close/);
   assert.match(checkoutSource, /data-address-cancel/);
   assert.doesNotMatch(checkoutSource, /<button type="button" data-address-gps/);

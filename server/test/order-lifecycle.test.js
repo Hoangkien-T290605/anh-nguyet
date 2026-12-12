@@ -57,6 +57,7 @@ function orderFixture({ future = false, failHistory = false, failCompletion = fa
     pool: { getConnection: async () => connection, execute: async () => [[{ customer_id: 2, status: state.status }]] },
     coCotVariantOrderItem: true, coCotVariantInventory: true, coBangLichSuTonKho: true,
     coCotTrangThaiLuotVoucher: true, orderCompletionAuditReady: true, crypto,
+    cotViTriGiaoHangSelect: () => "",
     cotKhuVucVanChuyenDonHangSelect: () => "", cotVoucherDonHangSelect: () => "",
     orderTimingColumns: () => "created_at", layChiTietDonHang: async () => new Map(), chuanHoaDonHang: (row) => row,
     console: { error() {} },

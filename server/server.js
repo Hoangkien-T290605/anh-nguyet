@@ -1,6 +1,7 @@
 // Backend Express của Ánh Nguyệt.
 // Tệp này kết hợp xác thực, phân quyền, API sản phẩm, giỏ hàng, COD, đơn hàng,
 // tồn kho, voucher, đánh giá, địa chỉ và tài nguyên upload ảnh của toàn bộ website.
+const { kiemTraToaDo } = require("./delivery-coordinates");
 const express = require("express");
 const cors = require("cors");
 const mysql = require("mysql2/promise");
@@ -651,6 +652,14 @@ function cotVoucherDonHangSelect(prefix = "") {
 }
 
 // Chọn biểu thức SQL tương thích với các cột đang có trong schema.
+// Chỉ đọc tọa độ từ bản chụp của đơn hàng.
+function cotViTriGiaoHangSelect(prefix = "") {
+  return coCotDonHangGiaoHangMoRong
+    ? `, ${prefix}shipping_latitude, ${prefix}shipping_longitude, ${prefix}delivery_note,
+       ${prefix}shipping_ward_name, ${prefix}shipping_province_name`
+    : "";
+}
+
 function cotKhuVucVanChuyenDonHangSelect(prefix = "") {
   return coCotSnapshotKhuVucVanChuyen
     ? `, ${prefix}shipping_region_code, ${prefix}shipping_region_name`
@@ -1306,45 +1315,6 @@ const allowedFields = [
   "active",
 ];
 
-// Kiểm tra tọa độ bản đồ
-// Kiểm tra tọa độ địa chỉ nằm trong phạm vi hợp lệ.
-function kiemTraToaDo(body) {
-  const { latitude, longitude } = body;
-
-  if ((latitude === null) !== (longitude === null)) {
-    return "Vui lòng cung cấp đầy đủ kinh độ và vĩ độ";
-  }
-
-  if (latitude === undefined && longitude === undefined) {
-    return null;
-  }
-
-  if (latitude === null && longitude === null) {
-    return null;
-  }
-
-  if (
-    latitude === undefined ||
-    longitude === undefined ||
-    latitude === "" ||
-    longitude === "" ||
-    !Number.isFinite(Number(latitude)) ||
-    !Number.isFinite(Number(longitude))
-  ) {
-    return "Tọa độ bản đồ không hợp lệ";
-  }
-
-  if (Number(latitude) < -90 || Number(latitude) > 90) {
-    return "Vĩ độ phải nằm trong khoảng -90 đến 90";
-  }
-
-  if (Number(longitude) < -180 || Number(longitude) > 180) {
-    return "Kinh độ phải nằm trong khoảng -180 đến 180";
-  }
-
-  return null;
-}
-
 // Kiểm tra dữ liệu địa chỉ
 // Kiểm tra và chuẩn hóa dữ liệu địa chỉ nhận hàng.
 function kiemTraDuLieuDiaChi(body) {
@@ -1375,6 +1345,11 @@ function kiemTraDuLieuDiaChi(body) {
     body.is_default !== 1
   ) {
     return "Trạng thái mặc định không hợp lệ";
+  }
+
+  if (body.delivery_note != null &&
+    (typeof body.delivery_note !== "string" || body.delivery_note.trim().length > 500)) {
+    return "Ghi chú giao hàng không hợp lệ";
   }
 
   return kiemTraToaDo(body);
@@ -1568,6 +1543,19 @@ function serializeOrderTiming(row) {
   };
 }
 
+function chuanHoaViTriGiaoHang(row) {
+  const latitude = row.shipping_latitude ?? row.latitude ?? null;
+  const longitude = row.shipping_longitude ?? row.longitude ?? null;
+  const valid = latitude !== null && longitude !== null && !kiemTraToaDo({ latitude, longitude });
+  return {
+    shipping_latitude: valid ? Number(latitude) : null,
+    shipping_longitude: valid ? Number(longitude) : null,
+    shipping_ward_name: row.shipping_ward_name ?? row.ward_name ?? null,
+    shipping_province_name: row.shipping_province_name ?? row.province_name ?? null,
+    delivery_note: row.delivery_note || null,
+  };
+}
+
 // Chuẩn hóa đơn và danh sách chi tiết theo hợp đồng API.
 function chuanHoaDonHang(row, items = []) {
   return {
@@ -1577,6 +1565,7 @@ function chuanHoaDonHang(row, items = []) {
     recipient_name: row.recipient_name,
     recipient_phone: row.recipient_phone,
     shipping_address: row.shipping_address,
+    ...chuanHoaViTriGiaoHang(row),
     subtotal: Number(row.subtotal),
     shipping_fee: row.shipping_fee === null ? null : Number(row.shipping_fee),
     shipping_region_code: row.shipping_region_code || null,
@@ -2005,7 +1994,7 @@ app.put("/api/auth/me", xacThucToken, async (req, res) => {
       if (defaultRows.length) {
         await connection.execute(
           `UPDATE user_addresses
-           SET address = ?, latitude = NULL, longitude = NULL
+           SET address = ?
            WHERE id = ? AND user_id = ?`,
           [address.trim(), defaultRows[0].id, req.user.id],
         );
@@ -2444,6 +2433,13 @@ app.post("/api/auth/addresses", xacThucToken, async (req, res) => {
     });
   }
 
+  if (!coCotDiaChiGiaoHangMoRong && req.body.delivery_note?.trim()) {
+    return res.status(503).json({
+      success: false,
+      message: "Hệ thống chưa hỗ trợ lưu ghi chú giao hàng vào địa chỉ.",
+    });
+  }
+
   const connection = await pool.getConnection();
 
   try {
@@ -2553,6 +2549,13 @@ app.put("/api/auth/addresses/:id", xacThucToken, async (req, res) => {
     return res.status(400).json({
       success: false,
       message: validationError,
+    });
+  }
+
+  if (!coCotDiaChiGiaoHangMoRong && req.body.delivery_note?.trim()) {
+    return res.status(503).json({
+      success: false,
+      message: "Hệ thống chưa hỗ trợ lưu ghi chú giao hàng vào địa chỉ.",
     });
   }
 
@@ -4490,6 +4493,12 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
       if (!shippingAddress || shippingAddress.length > 2000) {
         throw new LoiApiDonHang(400, "Vui lòng nhập địa chỉ nhận hàng hợp lệ");
       }
+      const coordinateError = kiemTraToaDo(guest);
+      if (coordinateError) throw new LoiApiDonHang(400, coordinateError);
+      if (guest.delivery_note != null &&
+        (typeof guest.delivery_note !== "string" || guest.delivery_note.trim().length > 500)) {
+        throw new LoiApiDonHang(400, "Ghi chú giao hàng không hợp lệ");
+      }
       shippingDetails = {
         id: null,
         recipient_name: recipientName,
@@ -4604,7 +4613,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
 
     const [existing] = await pool.execute(
       `SELECT id, customer_id, user_address_id, recipient_name, recipient_phone,
-              shipping_address, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount, status,
+              shipping_address${cotViTriGiaoHangSelect()}, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount, status,
               payment_method, payment_status, created_at, updated_at,
               idempotency_key, request_fingerprint${voucherSelectColumns}
        FROM orders WHERE idempotency_key = ? LIMIT 1`,
@@ -4654,8 +4663,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
 
     if (isAccountCheckout) {
       const [addressRows] = await connection.execute(
-        `SELECT id, recipient_name, phone, address
-         ${coCotDiaChiGiaoHangMoRong ? ", province_name, ward_name, delivery_note, latitude, longitude" : ""}
+        `SELECT id, recipient_name, phone, address, latitude, longitude${coCotDiaChiGiaoHangMoRong ? ", province_name, ward_name, delivery_note" : ""}
          FROM user_addresses
          WHERE id = ? AND user_id = ?
          FOR UPDATE`,
@@ -4665,6 +4673,14 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
         throw new LoiApiDonHang(400, "Địa chỉ nhận hàng không hợp lệ");
       }
       shippingDetails = addressRows[0];
+      // Địa chỉ cũ có tọa độ lỗi vẫn dùng được để giao hàng theo địa chỉ chữ.
+      if (kiemTraToaDo(shippingDetails)) {
+        shippingDetails.latitude = shippingDetails.longitude = null;
+      }
+    }
+    if (!coCotDonHangGiaoHangMoRong &&
+      (shippingDetails.delivery_note || shippingDetails.shipping_latitude != null || shippingDetails.latitude != null)) {
+      throw new LoiApiDonHang(503, "Hệ thống chưa hỗ trợ lưu vị trí hoặc ghi chú giao hàng vào đơn hàng.");
     }
 
     const hasVariantOrderInventory = coBangVariant &&
@@ -5153,6 +5169,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
         recipient_name: shippingDetails.recipient_name,
         recipient_phone: shippingDetails.phone,
         shipping_address: shippingDetails.address,
+        ...chuanHoaViTriGiaoHang(shippingDetails),
         subtotal: Number(subtotal),
         shipping_fee: Number(shippingFee),
           shipping_region_code: shippingRegion.region_code,
@@ -5202,7 +5219,7 @@ async function xuLyTaoDonHang(req, res, { customerIdOverride = null, adminInitia
       try {
         const [existing] = await pool.execute(
           `SELECT id, customer_id, user_address_id, recipient_name, recipient_phone,
-                  shipping_address, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount, status,
+                  shipping_address${cotViTriGiaoHangSelect()}, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount, status,
                   payment_method, payment_status, created_at, updated_at,
                   idempotency_key, request_fingerprint${voucherSelectColumns}
            FROM orders WHERE idempotency_key = ? LIMIT 1`,
@@ -5404,7 +5421,7 @@ app.get("/api/orders", xacThucToken, async (req, res) => {
     if (!Number.isSafeInteger(offset))
       throw new LoiApiDonHang(400, "Số trang quá lớn");
     const [orders] = await pool.execute(
-      `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address,
+      `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address${cotViTriGiaoHangSelect()},
               subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status, payment_method,
               payment_status, updated_at, ${orderTimingColumns()}
        FROM orders
@@ -5445,7 +5462,7 @@ app.get("/api/orders/:id", xacThucToken, async (req, res) => {
   try {
     const orderId = docSoNguyenDuong(req.params.id, "Mã đơn hàng");
     const [orders] = await pool.execute(
-      `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address,
+      `SELECT id, user_address_id, recipient_name, recipient_phone, shipping_address${cotViTriGiaoHangSelect()},
               subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status, payment_method,
               payment_status, updated_at, ${orderTimingColumns("orders", true)}, (${completedSalesCondition()}) AS review_eligible
        FROM orders
@@ -5741,7 +5758,7 @@ app.get(
         throw new LoiApiDonHang(400, "Số trang quá lớn");
       const [orders] = await pool.execute(
         `SELECT o.id, o.customer_id, customer.full_name AS customer_name, customer.email AS customer_email,
-              o.user_address_id, o.recipient_name, o.recipient_phone, o.shipping_address,
+              o.user_address_id, o.recipient_name, o.recipient_phone, o.shipping_address${cotViTriGiaoHangSelect("o.")},
               o.subtotal, o.shipping_fee${cotKhuVucVanChuyenDonHangSelect("o.")}, o.total_amount${cotVoucherDonHangSelect("o.")},
               o.status, o.payment_method, o.payment_status, o.updated_at, ${orderTimingColumns("o", true)}${staffQueueReady ? `, ${checkColumns}` : ""}
        FROM orders o LEFT JOIN users customer ON customer.id = o.customer_id${checkJoin}${where}
@@ -5990,7 +6007,7 @@ app.patch(
       connection = null;
       const [orders] = await pool.execute(
         `SELECT id, customer_id, user_address_id, recipient_name, recipient_phone,
-              shipping_address, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status,
+              shipping_address${cotViTriGiaoHangSelect()}, subtotal, shipping_fee${cotKhuVucVanChuyenDonHangSelect()}, total_amount${cotVoucherDonHangSelect()}, status,
                 payment_method, payment_status, updated_at, ${orderTimingColumns("orders", true)}
        FROM orders WHERE id = ? LIMIT 1`,
         [orderId],

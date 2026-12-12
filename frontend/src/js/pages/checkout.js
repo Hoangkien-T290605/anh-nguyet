@@ -1,3 +1,4 @@
+import { bindOrderDeliveryMaps, renderOrderDeliveryMap, orderDeliveryAddress, addressPlaceholder, mountDeliveryPicker, renderDeliveryPicker } from "../components/delivery-map.js";
 // Trang thanh toán chuẩn bị dữ liệu giao hàng và gửi yêu cầu tạo đơn.
 import { escapeHTML, formatPrice } from "../components/product-card.js";
 import { API_BASE_URL, apiRequest, getProductImageUrl } from "../services/api.js";
@@ -161,6 +162,7 @@ function loadAddressesForSession(auth) {
 // Khởi tạo trang, kiểm tra giỏ hàng/địa chỉ và xử lý xác nhận đặt hàng.
 export async function mountCheckout() {
   const root = document.getElementById("checkout-goc");
+  const disposeOrderMaps = bindOrderDeliveryMaps(root);
   await loadCart();
   let cart = readCart();
   let auth = readAuthSession();
@@ -172,17 +174,13 @@ export async function mountCheckout() {
     recipient_name: "",
     phone: "",
     address: "",
-    province: "",
-    ward: "",
     note: "",
     is_default: false,
     latitude: null,
     longitude: null,
   };
   let addressSaving = false;
-  let addressMap = null;
-  let addressMarker = null;
-  let mapLocating = false;
+  let disposeAddressMap;
   let shippingRegionCode = "";
   let addressState = auth ? "loading" : "guest";
   let addressError = "";
@@ -249,28 +247,6 @@ export async function mountCheckout() {
   updateCartTotal();
 
   // Đổi phần nhập địa chỉ được hiển thị theo cách giao hàng đang chọn.
-  function hienThiBanDoDiaChi() {
-    const hasCoords = addressDraft?.latitude != null &&
-      addressDraft?.longitude != null &&
-      Number.isFinite(Number(addressDraft.latitude)) &&
-      Number.isFinite(Number(addressDraft.longitude));
-    return `<section class="checkout-address-map">
-      <div class="checkout-address-map-heading">
-        <div><strong>Chọn vị trí giao hàng</strong><span>Nhấn bản đồ hoặc kéo ghim để chọn tọa độ.</span></div>
-      </div>
-      <div class="checkout-address-search">
-        <input name="address-map-search" aria-label="Địa chỉ cần tìm trên bản đồ" maxlength="300" placeholder="Tìm địa chỉ..." />
-        <button type="button" data-address-search>Tìm</button>
-      </div>
-      <div class="checkout-address-map-canvas" data-address-map></div>
-      <p class="checkout-address-map-error" data-address-map-error hidden>Không tải được bản đồ. Bạn vẫn có thể nhập địa chỉ thủ công.</p>
-      ${hasCoords ? `<p class="checkout-address-coordinates" data-address-coordinates>Vĩ độ: ${Number(addressDraft.latitude).toFixed(7)} · Kinh độ: ${Number(addressDraft.longitude).toFixed(7)}</p>` : '<p class="checkout-address-coordinates" data-address-coordinates>Chưa chọn tọa độ. Phần bản đồ là tùy chọn.</p>'}
-      <input type="hidden" name="address-latitude" value="${hasCoords ? escapeHTML(addressDraft.latitude) : ""}" />
-      <input type="hidden" name="address-longitude" value="${hasCoords ? escapeHTML(addressDraft.longitude) : ""}" />
-    </section>`;
-  }
-
-  // Đổi phần nhập địa chỉ được hiển thị theo cách giao hàng đang chọn.
   function hienThiBieuMauDiaChi() {
     if (!addressFormOpen) return "";
     const d = addressDraft;
@@ -278,12 +254,10 @@ export async function mountCheckout() {
       <div class="checkout-address-form-grid">
         <label>Họ tên người nhận<input name="recipient_name" maxlength="100" value="${escapeHTML(d.recipient_name)}" required /></label>
         <label>Số điện thoại<input name="phone" type="tel" maxlength="20" value="${escapeHTML(d.phone)}" required /></label>
-        <label class="checkout-address-field-wide">Địa chỉ chi tiết<textarea name="address" rows="3" maxlength="2000" required>${escapeHTML(d.address)}</textarea></label>
-        <label>Tỉnh/thành phố<input name="province" maxlength="100" value="${escapeHTML(d.province || "")}" /></label>
-        <label>Phường/xã<input name="ward" maxlength="100" value="${escapeHTML(d.ward || "")}" /></label>
+        <label class="checkout-address-field-wide">Địa chỉ chi tiết<textarea name="address" rows="3" maxlength="2000" placeholder="${addressPlaceholder}" required>${escapeHTML(d.address)}</textarea></label>
         <label class="checkout-address-field-wide">Ghi chú giao hàng<textarea name="delivery_note" rows="2" maxlength="500">${escapeHTML(d.note || "")}</textarea></label>
       </div>
-      ${hienThiBanDoDiaChi()}
+      ${renderDeliveryPicker()}
       <label class="checkout-address-default"><input type="checkbox" name="is_default" ${d.is_default ? "checked" : ""} /> Đặt làm địa chỉ mặc định</label>
       <div class="checkout-address-form-actions"><button type="button" data-address-cancel>Hủy</button><button type="submit" ${addressSaving ? "disabled" : ""}>${addressSaving ? "Đang lưu..." : "Lưu địa chỉ"}</button></div>
     </form>`;
@@ -295,12 +269,10 @@ export async function mountCheckout() {
       <div class="checkout-address-form-grid">
         <label>Họ tên người nhận<input name="guest-nguoi-nhan-ten" maxlength="100" value="${escapeHTML(guestRecipientName)}" required /></label>
         <label>Số điện thoại<input name="guest-nguoi-nhan-dien-thoai" type="tel" maxlength="20" value="${escapeHTML(guestRecipientPhone)}" required /></label>
-        <label class="checkout-address-field-wide">Địa chỉ chi tiết<textarea name="guest-giao-hang-dia-chi" rows="3" maxlength="2000" required>${escapeHTML(guestShippingAddress)}</textarea></label>
-        <label>Tỉnh/thành phố<input name="guest-province" maxlength="100" value="${escapeHTML(addressDraft.province || "")}" /></label>
-        <label>Phường/xã<input name="guest-ward" maxlength="100" value="${escapeHTML(addressDraft.ward || "")}" /></label>
+        <label class="checkout-address-field-wide">Địa chỉ chi tiết<textarea name="guest-giao-hang-dia-chi" rows="3" maxlength="2000" placeholder="${addressPlaceholder}" required>${escapeHTML(guestShippingAddress)}</textarea></label>
         <label class="checkout-address-field-wide">Ghi chú giao hàng<textarea name="guest-note" rows="2" maxlength="500">${escapeHTML(addressDraft.note || "")}</textarea></label>
       </div>
-      ${hienThiBanDoDiaChi()}
+      ${renderDeliveryPicker()}
       <div class="checkout-address-form-actions"><button type="button" data-address-cancel>Hủy</button><button type="submit">Xác nhận địa chỉ</button></div>
     </form>`;
   }
@@ -315,8 +287,6 @@ export async function mountCheckout() {
         recipient_name: guestRecipientName,
         phone: guestRecipientPhone,
         address: guestShippingAddress,
-        province: addressDraft.province || "",
-        ward: addressDraft.ward || "",
         note: addressDraft.note || "",
         is_default: false,
         latitude: addressDraft.latitude,
@@ -345,102 +315,11 @@ export async function mountCheckout() {
   function dongPopupDiaChi(restoreScroll = true) {
     const dialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
     if (dialog?.open) dialog.close();
-    if (addressMap) {
-      addressMap.remove();
-      addressMap = null;
-      addressMarker = null;
-    }
+    disposeAddressMap?.();
+    disposeAddressMap = undefined;
     addressFormOpen = false;
     editingAddressId = null;
     if (restoreScroll) document.body.classList.remove("checkout-address-dialog-open");
-  }
-
-  // Cập nhật ghim bản đồ từ tọa độ địa chỉ đang chọn.
-  function capNhatGhimTuToaDo(latitude, longitude, centerMap = true) {
-    addressDraft.latitude = Number(latitude.toFixed(7));
-    addressDraft.longitude = Number(longitude.toFixed(7));
-    const coords = [addressDraft.latitude, addressDraft.longitude];
-    if (addressMap) {
-      if (centerMap) addressMap.setView(coords, Math.max(addressMap.getZoom(), 15));
-      if (!addressMarker) {
-        addressMarker = globalThis.L.marker(coords, { draggable: true }).addTo(addressMap);
-        addressMarker.on("dragend", () => {
-          const point = addressMarker.getLatLng();
-          capNhatGhimTuToaDo(point.lat, point.lng, false);
-        });
-      } else {
-        addressMarker.setLatLng(coords);
-      }
-    }
-    requestAnimationFrame(() => {
-      const dialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
-      const coordinateText = dialog?.querySelector("[data-address-coordinates]");
-      if (coordinateText) {
-        coordinateText.textContent = `Vĩ độ: ${addressDraft.latitude.toFixed(7)} · Kinh độ: ${addressDraft.longitude.toFixed(7)}`;
-      }
-      const latitudeInput = dialog?.querySelector('[name="address-latitude"]');
-      const longitudeInput = dialog?.querySelector('[name="address-longitude"]');
-      if (latitudeInput) latitudeInput.value = String(addressDraft.latitude);
-      if (longitudeInput) longitudeInput.value = String(addressDraft.longitude);
-      const notice = dialog?.querySelector("[data-address-map-error]");
-      if (notice) notice.hidden = true;
-    });
-  }
-
-  // Cập nhật thông báo trong vùng phản hồi của thao tác hiện tại.
-  function hienThiThongBaoGPS(message) {
-    const dialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
-    const notice = dialog?.querySelector("[data-address-map-error]");
-    if (notice) {
-      notice.hidden = false;
-      notice.textContent = message;
-    }
-  }
-
-  // Yêu cầu vị trí từ trình duyệt để hỗ trợ nhập địa chỉ giao hàng.
-  function dinhViViTriHienTai() {
-    if (!navigator.geolocation) {
-      hienThiThongBaoGPS("Trình duyệt không hỗ trợ định vị GPS. Bạn vẫn có thể nhập địa chỉ thủ công.");
-      return;
-    }
-    if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
-      hienThiThongBaoGPS("Trình duyệt yêu cầu HTTPS hoặc localhost để dùng định vị GPS.");
-      return;
-    }
-    mapLocating = true;
-    const dialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
-    const controlButton = dialog?.querySelector(".checkout-leaflet-location-control");
-    if (controlButton) {
-      controlButton.disabled = true;
-      controlButton.setAttribute("aria-label", "Đang lấy vị trí hiện tại");
-      controlButton.classList.add("is-loading");
-    }
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        mapLocating = false;
-        capNhatGhimTuToaDo(position.coords.latitude, position.coords.longitude);
-        if (controlButton) {
-          controlButton.disabled = false;
-          controlButton.setAttribute("aria-label", "Dùng vị trí hiện tại");
-          controlButton.classList.remove("is-loading");
-        }
-      },
-      (error) => {
-        mapLocating = false;
-        if (controlButton) {
-          controlButton.disabled = false;
-          controlButton.setAttribute("aria-label", "Dùng vị trí hiện tại");
-          controlButton.classList.remove("is-loading");
-        }
-        const messages = {
-          1: "Bạn đã từ chối quyền định vị. Bạn vẫn có thể nhập địa chỉ thủ công.",
-          2: "Thiết bị không thể xác định vị trí hiện tại. Hãy kiểm tra dịch vụ định vị.",
-          3: "Định vị GPS quá thời gian chờ. Bạn vẫn có thể nhập địa chỉ thủ công.",
-        };
-        hienThiThongBaoGPS(messages[error?.code] || "Không lấy được vị trí hiện tại. Bạn vẫn có thể nhập địa chỉ thủ công.");
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-    );
   }
 
   const addressDialog = root.ownerDocument.querySelector("[data-checkout-address-dialog]");
@@ -456,13 +335,16 @@ export async function mountCheckout() {
   window.visualViewport?.addEventListener("resize", capNhatVungHienPopup);
   window.visualViewport?.addEventListener("scroll", capNhatVungHienPopup);
   addressDialog?.addEventListener("close", () => {
+    if (addressDialog.open) return;
+    disposeAddressMap?.();
+    disposeAddressMap = undefined;
     addressFormOpen = false;
     editingAddressId = null;
     document.body.classList.remove("checkout-address-dialog-open");
   });
-  addressDialog?.addEventListener("cancel", () => {
-    addressFormOpen = false;
-    editingAddressId = null;
+  addressDialog?.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    dongPopupDiaChi();
   });
   addressDialog?.addEventListener("click", (event) => {
     if (event.target === addressDialog) dongPopupDiaChi();
@@ -473,7 +355,7 @@ export async function mountCheckout() {
   });
 
   const addressDialogBody = addressDialog?.querySelector("[data-address-dialog-body]");
-  addressDialogBody?.addEventListener("click", async (event) => {
+  addressDialogBody?.addEventListener("click", (event) => {
     const cancelButton = event.target.closest("[data-address-cancel]");
     if (cancelButton) {
       event.preventDefault();
@@ -481,54 +363,13 @@ export async function mountCheckout() {
       return;
     }
 
-    // Bắt nút tìm trong popup và cập nhật các trường mà không dựng lại bản đồ.
-    const searchButton = event.target.closest("[data-address-search]");
-    if (!searchButton) return;
-    const form = searchButton.closest("form");
-    const query = form.elements["address-map-search"].value.trim();
-    if (!query) return;
-    searchButton.disabled = true;
-    try {
-      const response = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(query)}`, {
-        headers: { "Accept-Language": "vi" },
-      });
-      if (!response.ok) throw new Error("Không thể tìm địa chỉ.");
-      const [point] = await response.json();
-      if (!point) throw new Error("Không tìm thấy địa chỉ phù hợp.");
-      if (!addressDialog.open || !form.isConnected) return;
-
-      const guest = form.matches("[data-guest-address-form]");
-      const address = point.display_name || (guest ? guestShippingAddress : addressDraft.address);
-      if (guest) guestShippingAddress = address;
-      else addressDraft.address = address;
-      addressDraft.province = point.address?.state || addressDraft.province;
-      addressDraft.ward = point.address?.suburb || point.address?.city_district || addressDraft.ward;
-
-      form.elements[guest ? "guest-giao-hang-dia-chi" : "address"].value = address;
-      form.elements[guest ? "guest-province" : "province"].value = addressDraft.province;
-      form.elements[guest ? "guest-ward" : "ward"].value = addressDraft.ward;
-      capNhatGhimTuToaDo(Number(point.lat), Number(point.lon));
-    } catch (error) {
-      if (addressDialog.open && form.isConnected) {
-        hienThiThongBaoGPS(error.message || "Không thể tìm địa chỉ trên bản đồ.");
-      }
-    } finally {
-      searchButton.disabled = false;
-    }
-  });
-  addressDialogBody?.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing || event.target.name !== "address-map-search") return;
-    event.preventDefault();
-    event.target.form.querySelector("[data-address-search]").click();
   });
   addressDialogBody?.addEventListener("input", (event) => {
     if (event.target.name === "guest-nguoi-nhan-ten") guestRecipientName = event.target.value;
     if (event.target.name === "guest-nguoi-nhan-dien-thoai") guestRecipientPhone = event.target.value;
     if (event.target.name === "guest-giao-hang-dia-chi") guestShippingAddress = event.target.value;
-    if (event.target.name === "guest-province") addressDraft.province = event.target.value;
-    if (event.target.name === "guest-ward") addressDraft.ward = event.target.value;
     if (event.target.name === "guest-note") addressDraft.note = event.target.value;
-    if (["recipient_name", "phone", "address", "province", "ward", "delivery_note"].includes(event.target.name)) {
+    if (["recipient_name", "phone", "address", "delivery_note"].includes(event.target.name)) {
       addressDraft[event.target.name === "delivery_note" ? "note" : event.target.name] = event.target.value;
     }
   });
@@ -545,8 +386,6 @@ export async function mountCheckout() {
       guestRecipientName = String(data.get("guest-nguoi-nhan-ten") || "").trim();
       guestRecipientPhone = String(data.get("guest-nguoi-nhan-dien-thoai") || "").trim();
       guestShippingAddress = String(data.get("guest-giao-hang-dia-chi") || "").trim();
-      addressDraft.province = String(data.get("guest-province") || "").trim();
-      addressDraft.ward = String(data.get("guest-ward") || "").trim();
       addressDraft.note = String(data.get("guest-note") || "").trim();
       if (!guestRecipientName || !guestRecipientPhone || !guestShippingAddress) {
         addressError = "Vui lòng nhập đầy đủ họ tên, số điện thoại và địa chỉ.";
@@ -565,8 +404,6 @@ export async function mountCheckout() {
       recipient_name: String(data.get("recipient_name") || "").trim(),
       phone: String(data.get("phone") || "").trim(),
       address: String(data.get("address") || "").trim(),
-      province: String(data.get("province") || "").trim(),
-      ward: String(data.get("ward") || "").trim(),
       delivery_note: String(data.get("delivery_note") || "").trim(),
       is_default: data.get("is_default") === "on",
       latitude: addressDraft.latitude,
@@ -644,77 +481,9 @@ export async function mountCheckout() {
 
   // Chuẩn bị bản đồ và sự kiện chọn vị trí trong biểu mẫu địa chỉ.
   function khoiTaoBanDoDiaChi() {
-    const element = root.ownerDocument.querySelector("[data-address-map]");
-    if (!element) return;
-    const L = globalThis.L;
-    if (!L?.map || !L?.tileLayer || !L?.marker) {
-      const notice = addressDialog?.querySelector("[data-address-map-error]");
-      if (notice) notice.hidden = false;
-      return;
-    }
-    if (addressMap?.getContainer() === element) return;
-    if (addressMap) addressMap.remove();
-    const hasCoords = addressDraft?.latitude != null &&
-      addressDraft?.longitude != null &&
-      Number.isFinite(Number(addressDraft.latitude)) &&
-      Number.isFinite(Number(addressDraft.longitude));
-    const center = hasCoords
-      ? [Number(addressDraft.latitude), Number(addressDraft.longitude)]
-      : [16.047079, 108.206230];
-    addressMap = L.map(element, { scrollWheelZoom: false }).setView(center, hasCoords ? 15 : 5);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap",
-    }).addTo(addressMap);
-    const LocationControl = L.Control.extend({
-      options: { position: "topright" },
-      onAdd() {
-        const container = L.DomUtil.create("div", "leaflet-bar leaflet-control checkout-leaflet-location");
-        const button = L.DomUtil.create("button", "checkout-leaflet-location-control", container);
-        button.type = "button";
-        button.title = "Dùng vị trí hiện tại";
-        button.setAttribute("aria-label", "Dùng vị trí hiện tại");
-        button.innerHTML = '<span aria-hidden="true">⌖</span>';
-        L.DomEvent.disableClickPropagation(container);
-        L.DomEvent.on(button, "click", (event) => {
-          L.DomEvent.preventDefault(event);
-          dinhViViTriHienTai();
-        });
-        return container;
-      },
-    });
-    addressMap.addControl(new LocationControl());
-    addressMarker = null;
-    if (hasCoords) capNhatGhimTuToaDo(center[0], center[1], false);
-    addressMap.on("click", async (event) => {
-      const { lat, lng } = event.latlng;
-      capNhatGhimTuToaDo(lat, lng, false);
-      const map = addressMap;
-      const guest = addressState === "guest";
-      const field = addressDialog.querySelector(guest
-        ? '[name="guest-giao-hang-dia-chi"]'
-        : '[name="address"]');
-      const previousAddress = field?.value;
-      const latitude = addressDraft.latitude;
-      const longitude = addressDraft.longitude;
-      try {
-        const result = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`, {
-          headers: { "Accept-Language": "vi" },
-        });
-        if (!result.ok) return;
-        const data = await result.json();
-        // Giữ nội dung vừa nhập và vị trí mới chọn trong lúc chờ phản hồi.
-        if (!data?.display_name || !field?.isConnected || !addressDialog.open ||
-          map !== addressMap || latitude !== addressDraft.latitude || longitude !== addressDraft.longitude ||
-          field.value !== previousAddress) return;
-        field.value = data.display_name;
-        if (guest) guestShippingAddress = data.display_name;
-        else addressDraft.address = data.display_name;
-      } catch {
-        // Người dùng vẫn có thể nhập địa chỉ thủ công.
-      }
-    });
-    requestAnimationFrame(() => addressMap?.invalidateSize());
+    const section = addressDialog?.querySelector(".delivery-map");
+    if (!addressDialog?.open || !section || disposeAddressMap) return;
+    disposeAddressMap = mountDeliveryPicker(section, addressDraft);
   }
 
   // Chỉ lọc nhãn hiển thị. Giỏ và dữ liệu gửi khi đặt đơn vẫn giữ SKU và Variant.
@@ -749,6 +518,7 @@ export async function mountCheckout() {
 
   // Cập nhật toàn bộ nội dung trang theo trạng thái thanh toán.
   function hienThiTrangThanhToan() {
+    disposeOrderMaps();
     if (createdOrder) {
       const orderItems = Array.isArray(createdOrder.items)
         ? createdOrder.items
@@ -769,7 +539,9 @@ export async function mountCheckout() {
           <h2>Thông tin nhận hàng</h2>
           <strong>${escapeHTML(createdOrder.recipient_name || "")}</strong>
           <span>${escapeHTML(createdOrder.recipient_phone || "")}</span>
-          <p>${escapeHTML(createdOrder.shipping_address || "")}</p>
+          <p>${escapeHTML(orderDeliveryAddress(createdOrder) || "")}</p>
+          ${createdOrder.delivery_note ? `<p>Ghi chú giao hàng: ${escapeHTML(createdOrder.delivery_note)}</p>` : ""}
+          ${renderOrderDeliveryMap(createdOrder)}
         </div>
         <div class="checkout-success-frame">
           <h2>Sản phẩm đã đặt</h2>
@@ -898,8 +670,6 @@ export async function mountCheckout() {
           recipient_name: auth.user.full_name || "",
           phone: auth.user.phone || "",
           address: "",
-          province: "",
-          ward: "",
           note: "",
           is_default: true,
           latitude: null,
@@ -1049,10 +819,8 @@ export async function mountCheckout() {
       guestRecipientPhone = event.target.value;
     if (event.target.name === "guest-giao-hang-dia-chi")
       guestShippingAddress = event.target.value;
-    if (event.target.name === "guest-province") addressDraft.province = event.target.value;
-    if (event.target.name === "guest-ward") addressDraft.ward = event.target.value;
     if (event.target.name === "guest-note") addressDraft.note = event.target.value;
-    if (addressFormOpen && ["recipient_name", "phone", "address", "province", "ward", "delivery_note"].includes(event.target.name)) {
+    if (addressFormOpen && ["recipient_name", "phone", "address", "delivery_note"].includes(event.target.name)) {
       addressDraft[event.target.name === "delivery_note" ? "note" : event.target.name] = event.target.value;
     }
     if (event.target.name === "voucher-code") {
@@ -1071,8 +839,6 @@ export async function mountCheckout() {
       recipient_name: String(data.get("recipient_name") || "").trim(),
       phone: String(data.get("phone") || "").trim(),
       address: String(data.get("address") || "").trim(),
-      province: String(data.get("province") || "").trim(),
-      ward: String(data.get("ward") || "").trim(),
       delivery_note: String(data.get("delivery_note") || "").trim(),
       is_default: data.get("is_default") === "on",
       latitude: addressDraft.latitude,
@@ -1139,8 +905,6 @@ export async function mountCheckout() {
         recipient_name: auth?.user?.full_name || guestRecipientName,
         phone: auth?.user?.phone || guestRecipientPhone,
         address: "",
-        province: "",
-        ward: "",
         note: "",
         is_default: addresses.length === 0,
         latitude: null,
@@ -1157,8 +921,6 @@ export async function mountCheckout() {
         recipient_name: target.recipient_name || "",
         phone: target.phone || "",
         address: target.address || "",
-        province: target.province || target.province_name || "",
-        ward: target.ward || target.ward_name || "",
         note: target.delivery_note || target.note || "",
         is_default: Boolean(target.is_default),
         latitude: target.latitude == null ? null : Number(target.latitude),
@@ -1301,8 +1063,6 @@ export async function mountCheckout() {
               recipient_name: guestRecipientName.trim(),
               recipient_phone: guestRecipientPhone.trim(),
               shipping_address: guestShippingAddress.trim(),
-              province: addressDraft.province?.trim() || null,
-              ward: addressDraft.ward?.trim() || null,
               delivery_note: addressDraft.note?.trim() || null,
               latitude: addressDraft.latitude,
               longitude: addressDraft.longitude,

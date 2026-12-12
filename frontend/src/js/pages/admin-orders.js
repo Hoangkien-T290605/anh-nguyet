@@ -1,3 +1,4 @@
+import { bindOrderDeliveryMaps, orderDeliveryAddress, renderOrderDeliveryMap } from "../components/delivery-map.js";
 // Trang quản trị đơn hàng: lọc, xem chi tiết, cập nhật trạng thái và hoàn tồn.
 import { apiRequest, getProductImageUrl } from "../services/api.js";
 import { formatVnd as formatCurrency } from "../services/money.js";
@@ -175,7 +176,10 @@ export async function mountAdminOrders() {
   }
 
   // Dựng bảng đơn hàng theo trang và bộ lọc hiện tại.
+  const disposeOrderMaps = bindOrderDeliveryMaps(root);
+
   function renderOrders() {
+    disposeOrderMaps();
     if (loading) {
       root.innerHTML = '<div class="account-order-unavailable" role="status"><div class="account-loading-spinner"></div><p>Đang tải đơn hàng...</p></div>';
       pagination.hidden = true;
@@ -233,7 +237,9 @@ export async function mountAdminOrders() {
           <div><span>Phương thức</span><strong>${PAYMENT_METHOD_LABELS.get(order.payment_method) ?? (order.payment_method ? "Phương thức khác" : "—")}</strong></div>
           <div><span>Thanh toán</span>${renderPaymentStatus(order.payment_status, order.payment_method)}</div>
         </div>
-        <p class="admin-orders-address-detail"><strong>Địa chỉ nhận:</strong> ${escapeHTML(order.shipping_address || "—")}</p>
+        <p class="admin-orders-address-detail"><strong>Địa chỉ nhận:</strong> ${escapeHTML(orderDeliveryAddress(order) || "—")}</p>
+        ${order.delivery_note ? `<p class="admin-orders-address-detail"><strong>Ghi chú giao hàng:</strong> ${escapeHTML(order.delivery_note)}</p>` : ""}
+        ${renderOrderDeliveryMap(order)}
         <div class="admin-order-totals"><span>Tạm tính <strong>${formatCurrency(order.subtotal)}</strong></span>${discountAmount > 0 ? `<span>Voucher ${escapeHTML(order.voucher_code || "")} <strong>−${formatCurrency(discountAmount)}</strong></span>` : ""}<span>Phí vận chuyển <strong>${shippingFee}</strong></span></div>
         <details class="admin-order-details" ${openDetails.has(`admin-order-${id}`) ? "open" : ""}><summary>Chi tiết đơn hàng · ${Array.isArray(order.items) ? order.items.length : 0} sản phẩm</summary>${renderStaffCheckDetail(order, formatOrderDate)}${renderOrderProgress(order)}${renderItems(order.items)}</details>
         <div class="admin-staff-check-actions">${renderStaffCheck(order, savingChecks.has(id))}</div>

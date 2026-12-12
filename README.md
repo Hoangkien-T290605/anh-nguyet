@@ -96,6 +96,7 @@ Cửa hàng nằm tại [trang chủ](http://127.0.0.1:5000/). Nhân viên vào 
 
 - **Mua hàng:** Chọn sản phẩm và phân loại, thêm vào giỏ, điền hoặc chọn địa chỉ, chọn khu vực vận chuyển rồi xác nhận COD. Schema mới chỉ tạo cấu trúc. Quản trị viên cần có tài khoản, sản phẩm đang bán còn tồn và khu vực vận chuyển đang hoạt động để thử checkout. [Chuẩn bị bản cài mới](HANDOFF.md#quy-trình-nghiệp-vụ).
 - **Tra cứu đơn:** Mở **Tra cứu đơn hàng** từ Header, menu mobile, Footer hoặc trang đặt hàng thành công. Nhập mã đơn và số điện thoại nhận hàng đã dùng khi đặt. Khách đã đăng nhập có thể mở **Đơn mua** từ menu tài khoản.
+- **Địa chỉ giao hàng:** Nhập địa chỉ đầy đủ và ghi chú nếu cần. Khách vãng lai và khách có tài khoản có thể chọn ghim tím trên bản đồ Leaflet bằng cách nhấn bản đồ, kéo ghim, dùng GPS hoặc tìm địa điểm. Địa chỉ của ghim hiện trong ô **Tìm địa điểm...**. Ô **Địa chỉ chi tiết** giữ nội dung đã nhập. Vị trí là tùy chọn và phí giao hàng dựa trên khu vực vận chuyển đã chọn.
 - **Xuất Excel:** Trong **Quản lý sản phẩm**, chọn **Xuất Excel**. Có thể xuất tất cả, theo bộ lọc hoặc theo trạng thái kinh doanh. Mặc định tệp gồm bốn sheet **Tổng quan**, **Sản phẩm**, **Phân loại sản phẩm**, **Danh mục**.
 - **Quên mật khẩu:** Chọn **Quên mật khẩu?** ở cổng đăng nhập tương ứng, xác nhận OTP gửi qua email và đặt mật khẩu mới.
 

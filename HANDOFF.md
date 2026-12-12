@@ -85,6 +85,10 @@ Các tên tệp dưới đây nằm trong `frontend/`.
 
 **Tra cứu đơn công khai.** `POST /api/orders/lookup` đối chiếu mã đơn và số điện thoại người nhận lưu trên đơn, áp dụng cho cả đơn vãng lai và đơn có tài khoản. Phản hồi chỉ chứa dữ liệu đơn cần hiển thị và có `Cache-Control: no-store`. Sai một trong hai thông tin nhận cùng thông báo. Hạn mức là 30 yêu cầu mỗi IP trong 15 phút và 5 lần sai liên tiếp theo IP và mã đơn trong 15 phút. Đối chiếu thành công đặt lại chuỗi sai. Frontend dùng `Retry-After` của phản hồi 429 để đếm ngược và mở lại nút.
 
+**Địa chỉ và vị trí giao hàng.** [Bộ chọn bản đồ dùng chung](frontend/src/js/components/delivery-map.js) phục vụ khách vãng lai, checkout có tài khoản và biểu mẫu địa chỉ trong tài khoản. Leaflet dùng ảnh nền OpenStreetMap và ghim SVG tím. Nominatim tìm địa điểm và chuyển tọa độ thành địa chỉ hiển thị trong ô tìm kiếm. Nhấn bản đồ, thả ghim hoặc dùng GPS cập nhật tọa độ, còn địa chỉ chi tiết và ghi chú được lưu riêng. Xóa vị trí xóa tọa độ và ô tìm kiếm. Khi mở lại địa chỉ đã lưu, ghim được khôi phục và địa chỉ định vị được tra lại. GPS cần HTTPS hoặc localhost.
+
+**Dữ liệu giao hàng của đơn.** Các cột từ migration 020 lưu bản chụp địa chỉ, ghi chú và tọa độ tại lúc đặt. Chỉnh sửa địa chỉ tài khoản giữ nguyên bản chụp đơn đã đặt. Chi tiết đơn của khách, Admin và nhân viên hiển thị bản đồ chỉ xem khi có tọa độ hợp lệ. Đơn cũ thiếu tọa độ hiển thị thông báo. Phí giao hàng dùng khu vực đã chọn.
+
 **Xuất Excel sản phẩm.** `GET /api/admin/products/export` nhận `scope=all|filtered|active|inactive`, danh sách `sheets` phân tách bằng dấu phẩy (`overview`, `products`, `variants`, `categories`) và bộ lọc `search`, `category`, `status` cho phạm vi `filtered`. Mặc định có bốn sheet. ExcelJS trả trực tiếp `AnhNguyet_DanhSachSanPham_YYYY-MM-DD.xlsx` theo ngày Việt Nam, từ một transaction chỉ đọc và nhất quán. Tổng tồn theo phân loại, gồm cả phân loại mặc định và ngừng kinh doanh. Sản phẩm cũ chưa có phân loại dùng giá và tồn trên sản phẩm. Giá thấp nhất và cao nhất lấy từ phân loại đang kinh doanh. Cột tên phân loại và trạng thái danh mục để trống khi schema thiếu trường lưu tương ứng.
 
 ## Migration, ảnh và dữ liệu
@@ -121,7 +125,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $dump
 
 | Hạng mục | Kết quả |
 | --- | --- |
-| Kiểm thử tự động | `110/110` bài đạt khi rà soát tài liệu. |
+| Kiểm thử tự động | `113/113` bài đạt khi rà soát tài liệu. |
+| Bản đồ giao hàng | Edge headless kiểm tra 7 kích thước từ 320 đến 1920 px ở cả chế độ sáng và tối với dữ liệu mô phỏng. GPS thực tế và kết nối Nominatim trực tiếp còn cần xác nhận trên môi trường triển khai. |
 | Tra cứu công khai | Đã đối chiếu đơn có tài khoản và đơn vãng lai với MySQL. Chrome đã kiểm tra cả hai chế độ sáng/tối ở 320, 360, 390, 768, 1024, 1366 và 1920 px. Đã kiểm tra giới hạn và tự mở lại nút. |
 | Xuất Excel | Đã xác minh tải xuống từ Admin và đọc lại bằng ExcelJS, đối chiếu với dữ liệu MySQL. Việc mở trực tiếp bằng Excel, WPS Office và LibreOffice còn cần xác nhận trên máy nhận. |
 | Triển khai trên máy nhận | Source và quy trình cài đặt nằm trong repository. Cấu hình thật, dữ liệu bàn giao và quyền truy cập được cấp riêng. |
