@@ -4,6 +4,7 @@
 
 ## Mục lục
 
+- [Báo cáo đồ án](#báo-cáo-đồ-án)
 - [Chức năng theo vai trò](#chức-năng-theo-vai-trò)
 - [Công nghệ và cấu trúc](#công-nghệ-và-cấu-trúc)
 - [Yêu cầu môi trường](#yêu-cầu-môi-trường)
@@ -12,6 +13,10 @@
 - [Kiểm thử](#kiểm-thử)
 - [Lỗi thường gặp](#lỗi-thường-gặp)
 - [Tác giả](#tác-giả)
+
+## Báo cáo đồ án
+
+[Xem báo cáo Đồ án 2 – Website Ánh Nguyệt (PDF)](docs/BaoCao_DoAn2_AnhNguyet.pdf)
 
 ## Chức năng theo vai trò
 
